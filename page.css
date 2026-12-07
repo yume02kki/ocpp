@@ -248,7 +248,7 @@ html.pf-v5-theme-dark input.qol-select, html.pf-v5-theme-dark input.qol-select-a
 
 /* ── topology side panel card ──────────────────────────────────────────────── */
 .qol-topo {
-  margin: 12px 0 8px; padding: 12px 14px; border: 1px solid var(--qol-border);
+  margin: 16px 20px 8px; padding: 12px 14px; border: 1px solid var(--qol-border);
   border-radius: 8px; background: var(--qol-bg-2); color: var(--qol-fg); font: 14px/1.45 var(--qol-font);
 }
 .qol-topo__head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin: 0 0 6px; }
@@ -573,3 +573,42 @@ html.pf-v5-theme-dark .qol-msel { fill: rgba(115, 188, 247, .1); }
 .qol-step__input.is-warn { border-color: var(--qol-warn); position: relative; z-index: 2; }
 .qol-step__hint { margin-left: 10px; font-size: 12px; color: var(--qol-fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .qol-step:has(.is-bad) .qol-step__hint { color: var(--qol-danger); }
+
+/* ── session history: pill + list ──────────────────────────────────────────── */
+.qol-hist {
+  position: fixed; z-index: 400; display: flex; align-items: center; height: 36px; padding: 0 3px; gap: 2px; box-sizing: border-box;
+  background: var(--qol-surface); color: var(--qol-fg); border: 1px solid var(--qol-border); border-radius: 18px; box-shadow: 0 2px 8px rgba(3, 3, 3, .14);
+  font: 500 13px var(--qol-font);
+}
+.qol-hist__btn, .qol-hist__open {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box;
+  border: 0; border-radius: 14px; background: transparent; color: var(--qol-fg); cursor: pointer; font: inherit;
+}
+.qol-hist__open { padding: 0 10px 0 8px; border-left: 1px solid var(--qol-border); border-radius: 0 14px 14px 0; margin-left: 2px; }
+.qol-hist .qol-ico { width: 16px; height: 16px; margin: 0; }
+.qol-hist__btn:hover:not(:disabled), .qol-hist__open:hover { background: var(--qol-bg-2); color: var(--qol-accent); }
+.qol-hist__btn:disabled { opacity: .35; cursor: default; }
+.qol-hist button:focus-visible { outline: 2px solid var(--qol-accent); outline-offset: -2px; }
+.qol-hist__n { font-variant-numeric: tabular-nums; color: var(--qol-fg-2); }
+.qol-histp {
+  position: fixed; z-index: 401; width: 380px; max-width: calc(100vw - 24px); max-height: min(60vh, 520px); display: flex; flex-direction: column;
+  background: var(--qol-surface); color: var(--qol-fg); border: 1px solid var(--qol-border); border-radius: 10px; box-shadow: var(--qol-shadow);
+  font: 13px/1.4 var(--qol-font); animation: qol-rise .12s ease-out;
+}
+.qol-histp__head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--qol-border); }
+.qol-histp__title { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--qol-fg-2); }
+.qol-histp__head .qol-muted { flex: 1; font-size: 12px; }
+.qol-histp__list { list-style: none; margin: 0; padding: 4px 0; overflow: auto; }
+.qol-histp__item { display: flex; gap: 10px; padding: 6px 12px; }
+.qol-histp__item + .qol-histp__item { border-top: 1px solid color-mix(in srgb, var(--qol-border) 50%, transparent); }
+.qol-histp__time { flex: none; font: 12px/1.6 var(--qol-mono); color: var(--qol-fg-2); }
+.qol-histp__body { min-width: 0; flex: 1; }
+.qol-histp__label { overflow-wrap: anywhere; }
+.qol-histp__item.is-undone .qol-histp__label, .qol-histp__item.is-dropped .qol-histp__label { color: var(--qol-fg-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--qol-fg-2) 60%, transparent); }
+.qol-histp__tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; border: 1px solid var(--qol-border); color: var(--qol-fg-2); text-decoration: none; vertical-align: 1px; }
+.qol-histp__tag--undone { border-color: var(--qol-accent); color: var(--qol-accent); }
+.qol-histp__ops { margin: 2px 0 0; padding-left: 16px; color: var(--qol-fg-2); font-size: 12px; }
+.qol-histp__ns { font-size: 11px; color: var(--qol-fg-2); }
+.qol-histp__foot { padding: 7px 12px; border-top: 1px solid var(--qol-border); font-size: 12px; }
+@keyframes qol-rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .qol-histp { animation: none; } }

@@ -15,6 +15,8 @@ OUT = os.environ.get("QOL_OUT", "/out")
 NS = "demo-shop"
 WORKLOADS = ["storefront-frontend", "payment-gateway-settlement-reconciliation-worker-eu-west",
              "inventory-sync-cronless-batch-processor", "postgres-db"]
+BASELINE = {"storefront-frontend": ("deployments", 3), "payment-gateway-settlement-reconciliation-worker-eu-west": ("deployments", 2),
+            "inventory-sync-cronless-batch-processor": ("deployments", 1), "postgres-db": ("statefulsets", 1)}
 
 
 def extension_id(path):
@@ -50,8 +52,22 @@ def page(ctx, request):
     if request.node.rep_call.failed if hasattr(request.node, "rep_call") else False:
         os.makedirs(OUT, exist_ok=True)
         pg.screenshot(path=f"{OUT}/pw-{THEME}-FAIL-{request.node.name}.png")
+    # every test must leave the cluster as it found it: catch (and undo) stray scale-downs
+    drift = []
+    try:
+        if pg.url.startswith(BASE):
+            for name, (kind, want) in BASELINE.items():
+                path = f"/apis/apps/v1/namespaces/{NS}/{kind}/{name}"
+                d = k8s(pg, path)
+                ann = (d.get("metadata", {}).get("annotations") or {})
+                if d.get("spec", {}).get("replicas") != want or "qol.ocp/paused-replicas" in ann:
+                    drift.append(f"{name}={d.get('spec', {}).get('replicas')}")
+                    k8s(pg, path, "PATCH", {"metadata": {"annotations": {"qol.ocp/paused-replicas": None}}, "spec": {"replicas": want}})
+    except Exception as e:  # page already gone etc.
+        pass
     pg.close()
     assert not errors, f"page errors from the extension: {errors[:3]}"
+    assert not drift, f"test left workloads changed (restored): {drift}"
 
 
 @pytest.fixture

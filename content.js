@@ -19,6 +19,7 @@
     podShape: 'circle',
     groupColors: true,
     vimKeys: true,
+    history: true,
     groupHues: {},
   };
 

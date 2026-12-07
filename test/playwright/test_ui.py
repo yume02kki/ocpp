@@ -70,6 +70,10 @@ def test_no_ring_and_actions_in_panel(page):
     assert page.locator(".qol-ring, [data-qol=ring]").count() == 0
     card = page.locator("[data-qol=topo-card]")
     assert "Routes" not in card.inner_text() and page.locator("[data-qol=topo-routes]").count() == 0
+    # the console's header and Details/Resources tabs stay where they were; the card sits on top of the tab content
+    assert card.evaluate("c => c.previousElementSibling && c.previousElementSibling.matches('.co-m-horizontal-nav__menu')")
+    tabs_y = page.locator("[data-test=topology-sidepane] .co-m-horizontal-nav__menu").bounding_box()["y"]
+    assert tabs_y < card.bounding_box()["y"]
     for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-count", "topo-inc", "topo-dec", "topo-cm"]:
         assert card.locator(f"[data-qol={tid}]").count() >= 1, tid
     # buttons, not links; no accent stripe on the card
@@ -724,3 +728,141 @@ def test_side_panel_has_no_stray_text(page, w):
     page.wait_for_selector("[data-qol=topo-card] [data-qol=term]")
     stray = page.evaluate("[...document.querySelector('[data-qol=topo-card]').childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent)")
     assert not stray, stray
+
+
+# ── session history: undo / redo ─────────────────────────────────────────────
+def blur(page):
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+
+
+def test_history_undo_redo_scale(page):
+    topo(page); click_node(page, SF)
+    assert page.locator("[data-qol=hist]").count() == 0, "no pill before any change"
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        page.locator("[data-qol=topo-inc]").click()
+        wait_replicas(page, SF_DEP, before + 1)
+        pill = page.locator("[data-qol=hist]"); pill.wait_for()
+        assert page.locator("[data-qol=hist-count]").inner_text() == "1"
+        assert f"{before} → {before + 1}" in page.locator("[data-qol=hist-undo]").get_attribute("title")
+        # the pill sits next to the zoom controls, not on top of them or the side panel
+        bar = page.locator(".pf-topology-control-bar").bounding_box(); pb = pill.bounding_box()
+        assert pb["x"] >= bar["x"] + bar["width"] and abs((pb["y"] + pb["height"]) - (bar["y"] + bar["height"])) < 4, (bar, pb)
+        blur(page); page.keyboard.press("u")
+        wait_replicas(page, SF_DEP, before)
+        page.wait_for_selector(".qol-toast:has-text('Undid')")
+        assert page.locator("[data-qol=hist-redo]").is_enabled() and not page.locator("[data-qol=hist-undo]").is_enabled()
+        page.keyboard.press("Shift+U")
+        wait_replicas(page, SF_DEP, before + 1)
+        page.locator("[data-qol=hist-undo]").click()
+        wait_replicas(page, SF_DEP, before)
+        page.locator("[data-qol=hist-open]").click()
+        items = page.locator("[data-qol=hist-item]")
+        assert items.count() == 1 and "undone" in items.first.inner_text()
+        shot(page, "history-panel")
+        page.keyboard.press("Escape")
+        assert page.locator("[data-qol=hist-panel]").count() == 0
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_history_undo_toggle_off_and_survives_reload(page):
+    topo(page); click_node(page, PAY)
+    n = k8s(page, PAY_DEP)["spec"]["replicas"]
+    try:
+        page.locator("[data-qol=topo-toggle]").click()
+        page.wait_for_selector("[data-qol=modal-confirm]"); page.keyboard.press("Enter")
+        wait_replicas(page, PAY_DEP, 0)
+        page.reload(); page.wait_for_selector("[data-qol=hist]", timeout=20000)
+        assert "Turned" in page.locator("[data-qol=hist-undo]").get_attribute("title") and "off" in page.locator("[data-qol=hist-undo]").get_attribute("title")
+        page.goto(f"{BASE}/k8s/ns/{NS}/deployments"); page.wait_for_selector("[data-qol=hist]", timeout=20000)
+        page.mouse.click(5, 500); blur(page)
+        page.keyboard.press("Control+z")  # Ctrl+Z works outside topology too
+        wait_replicas(page, PAY_DEP, n)
+        assert "qol.ocp/paused-replicas" not in (k8s(page, PAY_DEP)["metadata"].get("annotations") or {}), "the off marker is removed too"
+    finally:
+        _restore_pay(page, n)
+
+
+def test_history_new_change_drops_redo(page):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        page.locator("[data-qol=topo-inc]").click(); wait_replicas(page, SF_DEP, before + 1)
+        blur(page); page.keyboard.press("u"); wait_replicas(page, SF_DEP, before)
+        page.wait_for_function("document.querySelector('[data-qol=topo-inc]') && !document.querySelector('[data-qol=hist-redo]').disabled")
+        page.wait_for_timeout(600)
+        page.locator("[data-qol=topo-inc]").click(); page.locator("[data-qol=topo-inc]").click()
+        wait_replicas(page, SF_DEP, before + 2)
+        page.wait_for_function("document.querySelector('[data-qol=hist-redo]').disabled")
+        page.locator("[data-qol=hist-open]").click()
+        txt = page.locator("[data-qol=hist-list]").inner_text()
+        assert "dropped" in txt and f"{before} → {before + 2}" in txt, txt
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_history_undo_asks_when_changed_since(page):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        page.locator("[data-qol=topo-inc]").click(); wait_replicas(page, SF_DEP, before + 1)
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before + 3}})  # someone else scales it
+        blur(page); page.keyboard.press("u")
+        page.wait_for_selector("[data-qol=modal-confirm]")
+        assert "changed since" in page.locator(".qol-modal").inner_text()
+        page.keyboard.press("Escape"); page.wait_for_timeout(800)
+        assert k8s(page, SF_DEP)["spec"]["replicas"] == before + 3, "cancel leaves it alone"
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_history_multi_select_is_one_entry(page):
+    topo(page)
+    a, b = k8s(page, SF_DEP)["spec"]["replicas"], k8s(page, PAY_DEP)["spec"]["replicas"]
+    try:
+        node(page, SF).click(modifiers=["Control"]); node(page, PAY).click(modifiers=["Control"])
+        page.locator("[data-qol=msel-up]").click()
+        t0 = time.time()
+        while (k8s(page, SF_DEP)["spec"]["replicas"], k8s(page, PAY_DEP)["spec"]["replicas"]) != (a + 1, b + 1):
+            assert time.time() - t0 < 8; page.wait_for_timeout(250)
+        page.wait_for_function("document.querySelector('[data-qol=hist-count]')?.textContent === '1'")
+        page.keyboard.press("Escape")  # clear the selection
+        blur(page); page.keyboard.press("u")
+        t0 = time.time()
+        while (k8s(page, SF_DEP)["spec"]["replicas"], k8s(page, PAY_DEP)["spec"]["replicas"]) != (a, b):
+            assert time.time() - t0 < 8; page.wait_for_timeout(250)
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": a}}); _restore_pay(page, b)
+
+
+def test_history_undo_configmap_save(page):
+    topo(page); click_node(page, "postgres-db")
+    path = f"/api/v1/namespaces/{NS}/configmaps/postgres-init-scripts"
+    orig = k8s(page, path)["data"]
+    try:
+        page.locator("[data-qol=topo-cm]").first.click()
+        ta = page.locator("[data-qol=cm-text]"); ta.wait_for()
+        ta.press("Control+End"); ta.type("\n-- hist")
+        page.locator("[data-qol=cm-save]").click()
+        page.wait_for_selector(".qol-toast:has-text('Saved ConfigMap')")
+        assert k8s(page, path)["data"] != orig
+        page.locator("[data-qol=cm-back]").click()
+        page.locator("[data-qol=hist-undo]").click()
+        t0 = time.time()
+        while k8s(page, path)["data"] != orig:
+            assert time.time() - t0 < 6; page.wait_for_timeout(200)
+    finally:
+        cur = k8s(page, path); cur["data"] = orig
+        page.evaluate("""async ([p, b]) => fetch('/api/kubernetes' + p, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json',
+            'X-CSRFToken': (document.cookie.match(/csrf-token=([^;]+)/) || [])[1] || '' }, body: JSON.stringify(b) })""", [path, cur])
+
+
+def test_history_restart_is_listed_but_not_undoable(page):
+    topo(page); click_node(page, SF)
+    page.locator("[data-qol=topo-restart]").click()
+    page.wait_for_selector("[data-qol=modal-confirm]"); page.keyboard.press("Enter")
+    page.wait_for_selector("[data-qol=hist]")
+    assert not page.locator("[data-qol=hist-undo]").is_enabled()
+    page.locator("[data-qol=hist-open]").click()
+    assert "can't undo" in page.locator("[data-qol=hist-list]").inner_text()

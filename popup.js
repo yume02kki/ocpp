@@ -4,7 +4,8 @@ const OPTIONS = [
   ['findOverlay', 'Ctrl+F search', 'Lists: finds across all rows (lists are virtualized). Topology: jumps into "Find by name". Press Ctrl+F twice for native find.', true],
   ['selection', 'Pod selection + hotbar', 'Checkboxes on pod rows; hotbar to restart, scale, delete, stream logs.', true],
   ['groupColors', 'Color application groups', 'Each application group gets its own pastel color, picked from its name so it stays the same everywhere. Click a group in topology to recolor it.', true],
-  ['vimKeys', 'Single-key shortcuts in topology', 'H / L move between nodes, K / J pods ±1, R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
+  ['history', 'Session history with undo / redo', 'Every change made through the extension is listed (this tab); undo puts back what was there. U / ⇧U in topology, Ctrl+Z / Ctrl+Shift+Z anywhere.', true],
+  ['vimKeys', 'Single-key shortcuts in topology', 'H / L move between nodes, K / J pods ±1, U / ⇧U undo / redo, R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
   ['highlightRows', 'Highlight unhealthy pods', 'Tints CrashLoopBackOff / error rows red, pending rows amber, restarts in red.', true],
   ['copyButtons', 'Copy-name buttons', 'Adds ⧉ next to names in lists and page titles.', true],
 ];

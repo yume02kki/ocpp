@@ -26,6 +26,7 @@ cluster through the console's own `/api/kubernetes` proxy, so it has exactly you
 | **Dead pod logs**: when the pod you are watching is deleted or its container crashes, the log stays as it was and a footer offers **Reload dead pod** (moves to the replacement / restarted container). | Topology side panel, logs window |
 | **Application group colors**: each group (`app.kubernetes.io/part-of`) gets its own pastel color from a hash of its name, kept at least ~40° of hue apart from the others. Click a group to recolor it (a row of 12 dots at the bottom of its side panel, **Auto** to reset); recolors are saved per group name and listed in the popup. Toggle in the popup. | Topology → graph view |
 | **Topology search jumps to matches**: **Ctrl+F** jumps into "Find by name", which also matches **pod names** (a pod focuses its workload's node). Workload matches appear instantly; pod names come from a small metadata-only index loaded when the field gets focus (cached 30 s). The current match is centred and gets a gold halo; with several matches use **‹ n / N ›** next to the field or **←/→** (cursor at the end). Enter opens the match and ends the search, Esc clears it; clicking out hides the results until you come back to the field. | Topology → graph view |
+| **Session history with undo / redo**: every change made through the extension (scale, ± / K / J, set count, turn off / on, restart, ConfigMap save; multi-select and hotbar batches as one entry) is listed in a small History pill (↶ ↷ and the list; next to the zoom controls in topology, bottom-left elsewhere). Undo puts back exactly what was there (replicas, the off marker, ConfigMap data), redo re-applies it; if the object changed since, it asks first. Restarts are listed but can't be undone; a new change drops the redo branch. **U** / **⇧U** in topology, **Ctrl+Z** / **Ctrl+Shift+Z** anywhere outside text fields. Kept per tab in `sessionStorage` (survives reloads). | everywhere |
 | **Dark theme**: follows the console theme (User Preferences → Theme, or System default) | everywhere |
 
 Restart rollout uses the right mechanism per owner: Deployment/StatefulSet/DaemonSet get the
@@ -65,9 +66,11 @@ docker run --rm --network host --shm-size 1g -v $PWD:/ext:ro -v $PWD/test/out:/o
 or sideways scrolling, labels and group boxes never overlap at 1280/1600/1920 widths, the side-panel actions are
 complete and keyboard-usable, the selected node is never left under the panel, rapid node switching leaves
 exactly one card/terminal, H/L walk every node and every search match, K/J and the stepper batch presses,
-stepping to 0 asks first, the count field rejects bad input, the logs window doesn't leak sockets, unsaved
+stepping to 0 asks first, the count field rejects bad input, undo / redo (scale, toggle, multi-select,
+ConfigMap save, drift prompt, dropped redo branch, Ctrl+Z off-topology, survives reload), every test leaves the
+cluster as it found it, the logs window doesn't leak sockets, unsaved
 ConfigMap edits aren't dropped silently, search latency, idle DOM churn, long frames, group colors, and the popup
-(66 tests per theme):
+(73 tests per theme):
 
 ```sh
 docker run --rm --network host --shm-size 1g -v $PWD:/ext:ro -v $PWD/test/out:/out \

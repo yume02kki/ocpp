@@ -510,8 +510,8 @@ try:
     check("labels stay full after selecting a node", all(x == y for x, y in sel_labels), sel_labels)
     check("no Routes section in the card", not css("[data-qol=topo-routes]") and "Routes" not in css("[data-qol=topo-card]")[0].text)
     first = d.execute_script("""const p = document.querySelector('[data-test="topology-sidepane"]'); const c = p.querySelector('.qol-topo');
-        const nav = p.querySelector('.co-m-horizontal-nav__menu'); return !!(c && nav && (c.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING))""")
-    check("QOL card sits above the Details/Resources tabs", first)
+        const nav = p.querySelector('.co-m-horizontal-nav__menu'); return !!(c && nav && c.previousElementSibling === nav)""")
+    check("QOL card sits right under the Details/Resources tabs (header and tabs untouched)", first)
     check("card shows workload ConfigMaps", sorted(c.text.split("\n")[0] for c in css("[data-qol=topo-cm]")) == ["shared-logging-config", "storefront-frontend-config"], [c.text for c in css("[data-qol=topo-cm]")])
     # ── pod terminal in the side panel (compact) + logs window ──
     def term_pod(sel="[data-qol=topo-card] [data-qol=term-out]"): return d.execute_script("return document.querySelector(arguments[0])?.dataset.pod || ''", sel)

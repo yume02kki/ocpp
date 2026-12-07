@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.5.0' };
+  window.__ocpQol = { version: '1.6.0' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -57,6 +57,9 @@
     plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
     configmap: 'M6 2h9l5 5v15H6zm8 1.5V8h4.5zM8.5 11h7v1.6h-7zm0 3.2h7v1.6h-7zm0 3.2h4.5V19H8.5z',
     lock: 'M7 10V7a5 5 0 0 1 10 0v3h1.5v11h-13V10zm2 0h6V7a3 3 0 0 0-6 0z',
+    undo: 'M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z',
+    redo: 'M18.4 10.6C16.55 9 14.15 8 11.5 8c-4.65 0-8.58 3.03-9.96 7.22L3.9 16c1.05-3.19 4.05-5.5 7.6-5.5 1.95 0 3.73.72 5.12 1.88L13 16h9V7l-3.6 3.6z',
+    history: 'M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z',
   };
   const ico = (name) => {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -64,6 +67,7 @@
     const pth = document.createElementNS('http://www.w3.org/2000/svg', 'path'); pth.setAttribute('d', ICONS[name]); pth.setAttribute('fill', 'currentColor'); pth.setAttribute('fill-rule', 'evenodd');
     s.append(pth); return s;
   };
+  const typingIn = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   const csrf = () => {
     const m = document.cookie.match(/(?:^|;\s*)csrf-token=([^;]+)/);
     return m ? decodeURIComponent(m[1]) : '';
@@ -234,21 +238,26 @@
     if (!m || w.bare || m.restart === 'pods') {
       const pods = w.bare ? podsHint : podsHint.length ? podsHint : await podsOfWorkload(w);
       for (const p of pods) await api('DELETE', objPath(BY_KIND.Pod, p.metadata.namespace, p.metadata.name));
+      histOp({ type: 'restart', ns: w.ns, kind: w.kind, name: w.name });
       return `deleted ${pods.length} pod(s) of ${w.kind} ${w.name}`;
     }
     if (m.restart === 'instantiate') {
       await api('POST', `${objPath(m, w.ns, w.name)}/instantiate`,
         { kind: 'DeploymentRequest', apiVersion: 'apps.openshift.io/v1', name: w.name, latest: true, force: true });
+      histOp({ type: 'restart', ns: w.ns, kind: w.kind, name: w.name });
       return `rolled out ${w.kind} ${w.name}`;
     }
     await api('PATCH', objPath(m, w.ns, w.name),
       { spec: { template: { metadata: { annotations: { 'kubectl.kubernetes.io/restartedAt': new Date().toISOString() } } } } },
       'application/merge-patch+json');
+    histOp({ type: 'restart', ns: w.ns, kind: w.kind, name: w.name });
     return `restarted rollout of ${w.kind} ${w.name}`;
   }
   async function scaleWorkload(w, replicas) {
     if (!w.model || !w.model.scalable) throw new Error(`${w.kind} ${w.name} cannot be scaled`);
+    const before = await wlState(w).catch(() => null);
     await api('PATCH', `${objPath(w.model, w.ns, w.name)}/scale`, { spec: { replicas } }, 'application/merge-patch+json');
+    if (before) histOp({ type: 'state', ns: w.ns, kind: w.kind, name: w.name, before, after: { ...before, replicas } });
     return `scaled ${w.kind} ${w.name} to ${replicas}`;
   }
   // Toggle (pause / resume): scale to 0 but remember the count on the workload itself, so
@@ -262,14 +271,16 @@
   async function toggleWorkload(w) {
     const path = objPath(w.model, w.ns, w.name);
     const cur = await api('GET', path);
-    const saved = pausedReplicas(cur);
+    const saved = pausedReplicas(cur), before = stateOf(cur);
     if (saved != null) {
       await api('PATCH', path, { metadata: { annotations: { [OFF_ANN]: null } }, spec: { replicas: saved } }, 'application/merge-patch+json');
+      histOp({ type: 'state', ns: w.ns, kind: w.kind, name: w.name, before, after: { replicas: saved, paused: null } });
       return `turned ${w.kind} ${w.name} back on (${saved} pod${saved === 1 ? '' : 's'})`;
     }
     const n = (cur.spec && cur.spec.replicas) ?? 1;
     if (!n) throw new Error('it is already at 0 pods');
     await api('PATCH', path, { metadata: { annotations: { [OFF_ANN]: String(n) } }, spec: { replicas: 0 } }, 'application/merge-patch+json');
+    histOp({ type: 'state', ns: w.ns, kind: w.kind, name: w.name, before, after: { replicas: 0, paused: String(n) } });
     return `turned ${w.kind} ${w.name} off (was ${n} pod${n === 1 ? '' : 's'})`;
   }
   async function doToggle(w, obj, after) {
@@ -288,6 +299,181 @@
     if (!w.model || !w.model.scalable) return null;
     try { return (await api('GET', `${objPath(w.model, w.ns, w.name)}/scale`)).spec.replicas ?? null; } catch (e) { return null; }
   }
+
+  // ─────────────── session history: undo / redo ───────────────
+  // Every change the extension makes is recorded (kept in sessionStorage: this tab, survives
+  // reloads). Undo puts back exactly what was there before (replicas, the "off" marker,
+  // ConfigMap data); redo re-applies it. If the object changed since, it asks first.
+  // Restarts are listed but can't be undone. A new change drops whatever was undone.
+  const HIST_KEY = 'ocp-qol-history', HIST_MAX = 200;
+  const hist = (() => { try { const v = JSON.parse(sessionStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } })();
+  let histBatchCur = null, histMute = 0, histBusy = false;
+  const histSave = () => { try { sessionStorage.setItem(HIST_KEY, JSON.stringify(hist.slice(-HIST_MAX))); } catch (e) { /* full: keep in memory */ } renderHistory(); };
+  const stateOf = (obj) => ({ replicas: (obj.spec && obj.spec.replicas) ?? 1, paused: (obj.metadata.annotations || {})[OFF_ANN] ?? null });
+  const wlState = async (w) => stateOf(await api('GET', objPath(w.model, w.ns, w.name)));
+  const canUndo = (h) => h.ops.some((o) => o.type !== 'restart');
+  function opText(o) {
+    if (o.type === 'restart') return `Restarted ${o.name}`;
+    if (o.type === 'cm') return `Saved ConfigMap ${o.name}`;
+    const b = o.before, a = o.after;
+    if (!b.paused && a.paused) return `Turned ${o.name} off (${b.replicas} → 0)`;
+    if (b.paused && !a.paused && b.replicas === 0) return `Turned ${o.name} on (0 → ${a.replicas})`;
+    return `Scaled ${o.name} ${b.replicas} → ${a.replicas}`;
+  }
+  const histLabel = (h) => h.label || (h.ops.length === 1 ? opText(h.ops[0]) : `${h.ops.length} changes`);
+  function histOp(op) {
+    if (histMute) return;
+    if (histBatchCur) { histBatchCur.ops.push(op); return; }
+    histPush(null, [op]);
+  }
+  function histPush(label, ops) {
+    for (const h of hist) if (h.undone) h.dropped = true; // the redo branch is gone
+    if (hist.length >= HIST_MAX) hist.splice(0, hist.length - HIST_MAX + 1);
+    hist.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: Date.now(), ns: ops[0] && ops[0].ns, label, ops });
+    histSave();
+  }
+  // run several changes as one history entry (multi-select, hotbar on several pods, …)
+  async function histBatch(label, fn) {
+    if (histMute) return fn();
+    const b = { ops: [] }, prev = histBatchCur; histBatchCur = b;
+    try { return await fn(); } finally {
+      histBatchCur = prev;
+      if (b.ops.length) histPush(typeof label === 'function' ? label(b.ops) : label, b.ops);
+    }
+  }
+  const sameState = (x, y) => x.replicas === y.replicas && (x.paused ?? null) === (y.paused ?? null);
+  const sameData = (x, y) => JSON.stringify(Object.entries(x || {}).sort()) === JSON.stringify(Object.entries(y || {}).sort());
+  async function applyOps(h, dir) { // dir 'undo' → before, 'redo' → after
+    const ops = h.ops.filter((o) => o.type !== 'restart');
+    const want = (o) => (dir === 'undo' ? o.before : o.after), now = (o) => (dir === 'undo' ? o.after : o.before);
+    // 1. what does the cluster look like now?
+    const cur = await Promise.all(ops.map(async (o) => {
+      const m = o.type === 'cm' ? BY_KIND.ConfigMap : BY_KIND[o.kind];
+      try { return await api('GET', objPath(m, o.ns, o.name)); } catch (e) { return { error: e.message }; }
+    }));
+    const drift = ops.map((o, i) => {
+      const c = cur[i]; if (c.error) return `${o.name}: ${c.error}`;
+      if (o.type === 'cm') return sameData(c.data, now(o).data) ? null : `ConfigMap ${o.name} was edited since`;
+      const s = stateOf(c); return sameState(s, now(o)) ? null : `${o.name} is at ${s.replicas} pod${s.replicas === 1 ? '' : 's'}${s.paused ? ' (off)' : ''} now, not ${now(o).replicas}`;
+    }).filter(Boolean);
+    if (drift.length) {
+      const ok = await modal({ title: `${dir === 'undo' ? 'Undo' : 'Redo'} anyway?`, confirmLabel: dir === 'undo' ? 'Undo' : 'Redo',
+        body: el('div', {}, 'Things changed since:', el('ul', { class: 'qol-modal__list' }, drift.map((d) => el('li', {}, d)))) });
+      if (!ok) return false;
+    }
+    // 2. put it back (in reverse order for undo)
+    histMute++;
+    try {
+      for (const [i, o] of (dir === 'undo' ? [...ops.entries()].reverse() : [...ops.entries()])) {
+        const c = cur[i]; if (c.error) continue;
+        if (o.type === 'cm') await api('PUT', objPath(BY_KIND.ConfigMap, o.ns, o.name), { ...c, data: { ...want(o).data } });
+        else await api('PATCH', objPath(BY_KIND[o.kind], o.ns, o.name), { metadata: { annotations: { [OFF_ANN]: want(o).paused ?? null } }, spec: { replicas: want(o).replicas } }, 'application/merge-patch+json');
+      }
+    } finally { histMute--; }
+    return true;
+  }
+  async function histStep(dir) {
+    if (histBusy) return;
+    const h = dir === 'undo' ? [...hist].reverse().find((x) => !x.undone && canUndo(x)) : hist.find((x) => x.undone && !x.dropped);
+    if (!h) return toast(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo', 'info', 2000);
+    histBusy = true;
+    try {
+      if (!(await applyOps(h, dir))) return;
+      h.undone = dir === 'undo'; histSave();
+      const skipped = h.ops.some((o) => o.type === 'restart') ? ' (restarts stay done)' : '';
+      toast(`${dir === 'undo' ? 'Undid' : 'Redid'}: ${histLabel(h)}${skipped}`, 'success', 3000);
+    } catch (e) { toast(`${dir === 'undo' ? 'Undo' : 'Redo'} failed: ${e.message}`, 'error'); }
+    finally { histBusy = false; topoKey = ''; schedule(); refreshSoon(); }
+  }
+
+  // History pill: ↶ ↷ and a list, bottom-left of the page (in topology: next to the zoom controls).
+  function renderHistory() {
+    if (!document.body) return;
+    let pill = document.querySelector('.qol-hist');
+    if (!hist.length || S.history === false) { if (pill) pill.remove(); closeHistPanel(); return; }
+    const undoable = [...hist].reverse().find((x) => !x.undone && canUndo(x)), redoable = hist.find((x) => x.undone && !x.dropped);
+    if (!pill) {
+      const b = (icon, label, tid, on) => el('button', { class: 'qol-hist__btn', type: 'button', 'aria-label': label, title: label, 'data-qol': tid, onclick: on }, ico(icon));
+      pill = el('div', { class: 'qol-hist', role: 'toolbar', 'aria-label': 'Session history', 'data-qol': 'hist' },
+        b('undo', 'Undo', 'hist-undo', () => histStep('undo')), b('redo', 'Redo', 'hist-redo', () => histStep('redo')),
+        el('button', { class: 'qol-hist__open', type: 'button', 'aria-expanded': 'false', 'data-qol': 'hist-open', onclick: () => (document.querySelector('.qol-histp') ? closeHistPanel() : openHistPanel()) },
+          ico('history'), el('span', { class: 'qol-hist__n', 'data-qol': 'hist-count' })));
+      document.body.append(pill);
+    }
+    const u = pill.querySelector('[data-qol=hist-undo]'), r = pill.querySelector('[data-qol=hist-redo]');
+    u.disabled = !undoable || histBusy; r.disabled = !redoable || histBusy;
+    const keys = S.vimKeys !== false && /\/topology\//.test(location.pathname) ? ['U', '⇧U'] : ['Ctrl+Z', 'Ctrl+Shift+Z'];
+    const ut = undoable ? `Undo: ${histLabel(undoable)} (${keys[0]})` : 'Nothing to undo', rt = redoable ? `Redo: ${histLabel(redoable)} (${keys[1]})` : 'Nothing to redo';
+    if (u.title !== ut) { u.title = ut; u.setAttribute('aria-label', ut); }
+    if (r.title !== rt) { r.title = rt; r.setAttribute('aria-label', rt); }
+    const n = pill.querySelector('.qol-hist__n'); if (n.textContent !== String(hist.length)) n.textContent = String(hist.length);
+    placeHistory(pill);
+    if (document.querySelector('.qol-histp')) fillHistPanel();
+  }
+  function placeHistory(pill) {
+    const bar = /\/topology\//.test(location.pathname) && document.querySelector('.pf-topology-control-bar');
+    const main = document.querySelector('.pf-v5-c-page__main, #content-scrollable, main');
+    const logs = document.querySelector('.qol-logs');
+    let left, bottom;
+    if (bar && bar.getBoundingClientRect().width) { const r = bar.getBoundingClientRect(); left = r.right + 12; bottom = innerHeight - r.bottom; }
+    else { left = (main ? main.getBoundingClientRect().left : 0) + 16; bottom = 16; }
+    if (logs && logs.getBoundingClientRect().height) bottom = Math.max(bottom, innerHeight - logs.getBoundingClientRect().top + 12);
+    const l = `${Math.round(left)}px`, b = `${Math.round(bottom)}px`;
+    if (pill.style.left !== l) pill.style.left = l;
+    if (pill.style.bottom !== b) pill.style.bottom = b;
+    const p = document.querySelector('.qol-histp');
+    if (p) { const pr = pill.getBoundingClientRect(); p.style.left = `${Math.round(pr.left)}px`; p.style.bottom = `${Math.round(innerHeight - pr.top + 8)}px`; }
+  }
+  function openHistPanel() {
+    closeHistPanel();
+    const p = el('div', { class: 'qol-histp', role: 'dialog', 'aria-label': 'Session history', 'data-qol': 'hist-panel' });
+    document.body.append(p);
+    document.querySelector('[data-qol=hist-open]').setAttribute('aria-expanded', 'true');
+    fillHistPanel(); placeHistory(document.querySelector('.qol-hist'));
+    const off = (e) => {
+      if (e.type === 'keydown' ? e.key === 'Escape' : !p.contains(e.target) && !e.target.closest('.qol-hist, .qol-modal-back')) {
+        if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); } closeHistPanel();
+      }
+    };
+    p.__off = off; document.addEventListener('keydown', off, true); setTimeout(() => document.addEventListener('pointerdown', off, true));
+  }
+  function closeHistPanel() {
+    const p = document.querySelector('.qol-histp'); if (!p) return;
+    document.removeEventListener('keydown', p.__off, true); document.removeEventListener('pointerdown', p.__off, true); p.remove();
+    const o = document.querySelector('[data-qol=hist-open]'); if (o) o.setAttribute('aria-expanded', 'false');
+  }
+  function fillHistPanel() {
+    const p = document.querySelector('.qol-histp'); if (!p) return;
+    const sig = JSON.stringify(hist.map((h) => [h.id, !!h.undone, !!h.dropped])) + histBusy;
+    if (p.dataset.sig === sig) return; p.dataset.sig = sig;
+    const t = (ms) => new Date(ms).toTimeString().slice(0, 8);
+    const status = (h) => (h.dropped ? ['dropped', 'Undone, then replaced by a later change'] : h.undone ? ['undone', 'Undone: Redo puts it back'] : !canUndo(h) ? ['final', "Restarts can't be undone"] : null);
+    p.textContent = '';
+    p.append(
+      el('div', { class: 'qol-histp__head' }, el('h2', { class: 'qol-histp__title' }, 'Session history'),
+        el('span', { class: 'qol-muted' }, `${hist.length} change${hist.length === 1 ? '' : 's'} · this tab`),
+        el('button', { class: 'qol-btn qol-btn--sm', type: 'button', 'data-qol': 'hist-clear', title: 'Forget the list (changes stay as they are)',
+          onclick: async () => { if (await modal({ title: 'Clear session history?', confirmLabel: 'Clear', body: el('div', {}, 'The changes stay; you just can no longer undo them from here.') })) { hist.length = 0; histSave(); } } }, 'Clear')),
+      el('ol', { class: 'qol-histp__list', 'data-qol': 'hist-list' }, [...hist].reverse().map((h) => {
+        const st = status(h);
+        return el('li', { class: `qol-histp__item${st ? ` is-${st[0]}` : ''}`, 'data-qol': 'hist-item' },
+          el('span', { class: 'qol-histp__time' }, t(h.t)),
+          el('div', { class: 'qol-histp__body' },
+            el('div', { class: 'qol-histp__label' }, histLabel(h), st ? el('span', { class: `qol-histp__tag qol-histp__tag--${st[0]}`, title: st[1] }, st[0] === 'final' ? "can't undo" : st[0]) : null),
+            h.ops.length > 1 ? el('ul', { class: 'qol-histp__ops' }, h.ops.map((o) => el('li', {}, opText(o)))) : null,
+            h.ns && h.ns !== route().ns ? el('div', { class: 'qol-histp__ns' }, `project ${h.ns}`) : null));
+      })),
+      el('div', { class: 'qol-histp__foot qol-muted' }, S.vimKeys !== false ? 'U undo · ⇧U redo (topology) · Ctrl+Z / Ctrl+Shift+Z anywhere' : 'Ctrl+Z undo · Ctrl+Shift+Z redo'));
+  }
+  addEventListener('resize', () => { const p = document.querySelector('.qol-hist'); if (p) placeHistory(p); });
+  // Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) anywhere outside text fields and dialogs
+  document.addEventListener('keydown', (e) => {
+    if (S.history === false || !(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
+    const k = e.key.toLowerCase(); if (k !== 'z' && k !== 'y') return;
+    if (typingIn(e.target) || document.querySelector('.qol-modal-back, .qol-cmed')) return;
+    e.preventDefault(); e.stopPropagation();
+    histStep(k === 'y' || e.shiftKey ? 'redo' : 'undo');
+  }, true);
 
   // ConfigMaps referenced by a pod (volumes, projected volumes, envFrom, env valueFrom).
   function configMapsOfPod(pod) {
@@ -590,9 +776,9 @@
     const ok = await modal({ title: 'Restart rollout?', confirmLabel: 'Restart',
       body: el('div', {}, 'This triggers a rolling restart of:', el('ul', {}, wls.map((w) => el('li', {}, `${w.kind} ${w.name}${w.bare || (w.model && w.model.restart === 'pods') ? ' — pods will be deleted and recreated' : ''}`)))) });
     if (!ok) return;
-    for (const w of wls) {
+    await histBatch(wls.length > 1 ? `Restarted ${wls.length} workloads` : null, async () => { for (const w of wls) {
       try { toast(await restartWorkload(w, w.pods), 'success'); } catch (e) { toast(`Restart ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
-    }
+    } });
     setTimeout(ctx.refresh || refreshHotbar, 1500);
   }
   async function doScale(ctx, replicas) {
@@ -603,9 +789,9 @@
       body: el('div', {}, replicas === 0 ? 'All pods of these workloads will be terminated:' : 'Set replica count for:',
         el('ul', {}, wls.map((w) => el('li', {}, `${w.kind} ${w.name}: ${w.replicas ?? '?'} → ${replicas}`)))) });
     if (!ok) return;
-    for (const w of wls) {
+    await histBatch(wls.length > 1 ? `Scaled ${wls.length} workloads to ${replicas}` : null, async () => { for (const w of wls) {
       try { toast(await scaleWorkload(w, replicas), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
-    }
+    } });
     if (replicas === 0 && ctx.t.mode === 'selection') clearSelection(); else setTimeout(ctx.refresh || refreshHotbar, 1500);
   }
   async function doDeletePods(ctx) {
@@ -652,14 +838,19 @@
     const drop = (c) => { if (c) { for (const t of c.querySelectorAll('.qol-term')) t.__dispose && t.__dispose(); c.remove(); } };
     if (!isWl) { drop(existing); topoKey = ''; const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.remove(); } return; }
     const key = `${sel.ns}/${sel.model.kind}/${sel.name}`;
-    if (existing && existing.isConnected && topoKey === key && pane.contains(existing)) return;
+    // our card goes under the Details / Resources tabs, on top of the tab's own content
+    const tabs = pane.querySelector('.co-m-horizontal-nav__menu');
+    if (existing && existing.isConnected && topoKey === key && pane.contains(existing)) {
+      if (tabs && existing.previousElementSibling !== tabs) tabs.after(existing);
+      return;
+    }
     drop(existing);
     if (topoKey && topoKey !== key) { const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.parentNode.classList.remove('qol-has-cmed'); ed.remove(); } }
     topoKey = key;
     const card = el('section', { class: 'qol-topo', 'aria-label': 'QOL quick view', 'data-qol': 'topo-card', dataset: { key } },
       el('div', { class: 'qol-muted' }, 'Loading…'));
     const anchor = pane.querySelector('.resource-overview__heading, .overview__sidebar-pane-head');
-    if (anchor) anchor.after(card); else pane.prepend(card);
+    if (tabs) tabs.after(card); else if (anchor) anchor.after(card); else pane.prepend(card);
     renderTopoCard(card, sel).catch((e) => { card.textContent = `QOL: ${e.message}`; });
   }
   async function renderTopoCard(card, sel) {
@@ -1259,6 +1450,7 @@
         }
         st.obj = res; st.saved = { ...(res.data || {}) };
         recordCmChanges(ns, name, before, st.saved, 'you');
+        histOp({ type: 'cm', ns, name, before: { data: before }, after: { data: { ...st.saved } } });
         lsSet(cmSnapKey(ns, name), { rv: res.metadata.resourceVersion, data: st.saved });
         rv.textContent = `rv ${res.metadata.resourceVersion}`; banner.hidden = true;
         toast(`Saved ConfigMap ${name}`, 'success');
@@ -1531,13 +1723,13 @@
       if (!delta) return renderMselBar();
       const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
       let done = 0;
-      await Promise.all(list.map(async ({ w }) => {
+      await histBatch((ops) => `${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${ops.length} workloads`, () => Promise.all(list.map(async ({ w }) => {
         try {
           const cur = await workloadReplicas(w) ?? 0;
           const n = Math.max(0, cur + delta);
           if (n !== cur) { await scaleWorkload(w, n); done++; }
         } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
-      }));
+      })));
       toast(`${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${done} workload${done === 1 ? '' : 's'}`, 'success', 2500);
       topoKey = ''; schedule(); renderMselBar();
     }, 450);
@@ -1579,7 +1771,7 @@
       const ok = await modal({ title: `Scale ${list.length} workloads to ${n} pods each?`, confirmLabel: `Scale to ${n}`, body: el('div', {}, 'That is a big jump.') });
       if (!ok) return;
     }
-    await Promise.all(list.map(async ({ w }) => { try { await scaleWorkload(w, n); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); } }));
+    await histBatch((ops) => `Scaled ${ops.length} workloads to ${n}`, () => Promise.all(list.map(async ({ w }) => { try { await scaleWorkload(w, n); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); } })));
     toast(`Scaled ${list.length} workload${list.length === 1 ? '' : 's'} to ${n}`, 'success', 2500);
     topoKey = ''; schedule();
   }
@@ -1597,7 +1789,7 @@
       body: el('ul', { class: 'qol-modal__list' }, plan.map((x) => el('li', {}, el('b', {}, x.w.name), `: ${x.what}`))) });
     if (!ok) return;
     let done = 0;
-    await Promise.all(act.map(async ({ w }) => { try { await toggleWorkload(w); done++; } catch (e) { toast(`Toggle ${w.name} failed: ${e.message}`, 'error'); } }));
+    await histBatch((ops) => `Toggled ${ops.length} workloads`, () => Promise.all(act.map(async ({ w }) => { try { await toggleWorkload(w); done++; } catch (e) { toast(`Toggle ${w.name} failed: ${e.message}`, 'error'); } })));
     toast(`Toggled ${done} workload${done === 1 ? '' : 's'}`, 'success', 2500);
     topoKey = ''; schedule(); refreshSoon();
   }
@@ -1611,7 +1803,7 @@
       e.preventDefault(); e.stopPropagation();
       const list = mselWorkloads();
       confirmBar(`Restart rollout of ${list.length} workloads?`, async () => {
-        for (const { w } of list) { try { await restartWorkload(w, []); } catch (err) { toast(`Restart ${w.name} failed: ${err.message}`, 'error'); } }
+        await histBatch(`Restarted ${list.length} workloads`, async () => { for (const { w } of list) { try { await restartWorkload(w, []); } catch (err) { toast(`Restart ${w.name} failed: ${err.message}`, 'error'); } } });
         toast(`Restarted ${list.length} workloads`, 'success', 2500); topoKey = ''; schedule();
       });
       return true;
@@ -1632,7 +1824,6 @@
   //  /  search (Enter jumps to the match)     R  restart (confirm bar: Enter yes, Esc no)
   //  E  edit the pod count on the node itself  C  ConfigMap editor
   //  T  toggle off/on (confirmation dialog)
-  const typingIn = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   function selectedWorkload() {
     const id = selectedNodeId(); if (!id) return null;
     const g = realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
@@ -1673,7 +1864,7 @@
     const input = el('input', { class: 'qol-cedit__input', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', value: String(current), 'aria-label': `Pods for ${w.name}`, 'data-qol': 'count-edit' });
     const hint = el('div', { class: 'qol-cedit__hint', 'aria-live': 'polite', 'data-qol': 'count-edit-hint' }, 'Enter to scale · Esc to cancel');
     const box = el('div', { class: 'qol-cedit', 'data-qol': 'count-editor' }, input, hint);
-    // stay glued to the node while the graph pans/zooms (e.g. the ring nudging it into view)
+    // stay glued to the node while the graph pans/zooms (e.g. revealing it beside the side panel)
     const place = () => {
       const r = bg.getBoundingClientRect(), d = Math.max(44, r.width * 0.62);
       Object.assign(box.style, { left: `${r.left + r.width / 2 - d / 2}px`, top: `${r.top + r.height / 2 - d / 2}px`, width: `${d}px`, height: `${d}px`, fontSize: `${Math.round(d * 0.42)}px` });
@@ -1702,7 +1893,13 @@
       }
     });
     input.addEventListener('input', () => { box.classList.remove('is-bad'); armed = NaN; hint.textContent = 'Enter to scale · Esc to cancel'; });
-    input.addEventListener('blur', () => setTimeout(() => { if (box.isConnected && !box.contains(document.activeElement)) closeCountEdit(); }, 0));
+    // the side panel opening right after the click can pull focus away: take it back in the first second
+    const opened = performance.now();
+    input.addEventListener('blur', () => setTimeout(() => {
+      if (!box.isConnected || box.contains(document.activeElement)) return;
+      if (performance.now() - opened < 1200 && !typingIn(document.activeElement)) { input.focus(); return; }
+      closeCountEdit();
+    }, 0));
     box.dataset.node = selectedNodeId();
     document.body.append(box);
     g.setAttribute('data-qol-editing', '');
@@ -1718,6 +1915,7 @@
     if (!/\/topology\//.test(location.pathname) || !/view=graph|^(?!.*view=list)/.test(location.search)) return;
     if (typingIn(e.target) || document.querySelector('.qol-modal-back, .qol-confirm, .qol-cedit, .qol-lmodal, .qol-pop, .qol-cmed')) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === 'u' && S.history !== false) { e.preventDefault(); e.stopPropagation(); return histStep(e.shiftKey ? 'redo' : 'undo'); }
     if (msel.size && mselKey(e, k)) return;
     if (k === '/') {
       const inp = document.querySelector(TOPO_INPUT_SEL); if (!inp) return;
@@ -2552,6 +2750,7 @@
       applyGroupColors();
       if (msel.size || document.querySelector('.qol-mbar')) { if (!/\/topology\//.test(location.pathname)) msel.clear(); applyMultiSel(); renderMselBar(); }
       decorateGroupCard();
+      renderHistory();
       separateTopologyNodes();
       decorateTopoSearch();
       renderHotbar();
@@ -2576,7 +2775,7 @@
     }
     for (const m of muts) {
       const tgt = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-gcolor, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
+      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-gcolor, .qol-hist, .qol-histp, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
       schedule(); return;
     }
   });
