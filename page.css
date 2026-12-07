@@ -266,9 +266,12 @@ g.pf-topology__node__label[data-qol-full] > text { font-variant-ligatures: none;
 /* ── pod shape (popup setting) ──────────────────────────────────────────────── */
 ellipse.pf-topology__node__background[data-qol-hidden] { visibility: hidden; }
 .qol-shape { transition: none; }
-/* shrink the round status donut inside hexagon/square tiles so the shape reads clearly */
-html[data-qol-shape="hexagon"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"],
-html[data-qol-shape="square"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"] { transform: scale(.82); transform-origin: 52px 52px; }
+/* hexagon / square: the shape is the pod; its outline (.qol-ring-shape) replaces the round donut */
+html[data-qol-shape="hexagon"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"] > g:not(.qol-ring-shape) path[role="presentation"],
+html[data-qol-shape="square"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"] > g:not(.qol-ring-shape) path[role="presentation"],
+html[data-qol-shape="hexagon"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"] > circle,
+html[data-qol-shape="square"] g[data-kind="node"][data-type="workload"] g[data-test-id="base-node-handler"] > circle { visibility: hidden; }
+.qol-ring-shape path { transition: none; }
 
 /* popover listing several ConfigMaps */
 .qol-pop { position: fixed; z-index: 9999; min-width: 160px; max-width: 360px; padding: 4px 0; background: var(--qol-surface); color: var(--qol-fg);
@@ -463,7 +466,7 @@ html.pf-v5-theme-dark .qol-gcolor__sw.is-on { box-shadow: 0 0 0 2px var(--qol-bg
 
 /* ── toggled-off workloads ─────────────────────────────────────────────────── */
 g[data-qol-off] g[data-test-id="base-node-handler"] { filter: grayscale(1); opacity: .5; }
-g[data-qol-off] .qol-shape { filter: grayscale(1); opacity: .6; }
+g[data-qol-off] .qol-shape, g[data-qol-off] .qol-ring-shape { filter: grayscale(1); opacity: .6; }
 .qol-off { pointer-events: none; }
 .qol-off__bg { fill: #4f5255; }
 .qol-off svg { color: #fff; }
@@ -575,14 +578,3 @@ html.pf-v5-theme-dark .qol-msel { fill: rgba(115, 188, 247, .1); }
 .qol-dl__logs-head .qol-dl__btn { font-weight: 400; }
 .qol-dl__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .qol-dl__cm { font-family: inherit; }
-.qol-dl .qol-step { display: inline-flex; align-items: baseline; gap: 8px; margin: 0; }
-.qol-dl .qol-step__input {
-  width: 6ch; height: auto; padding: 0 2px; margin: 0; border: 0; border-bottom: 1px dotted var(--qol-fg-2); border-radius: 0; background: none;
-  color: var(--qol-fg); font: 14px/1.5 var(--qol-font); text-align: left; font-variant-numeric: tabular-nums; cursor: text;
-}
-.qol-dl .qol-step__input:hover:not(:disabled) { border-bottom-color: var(--qol-accent); }
-.qol-dl .qol-step__input:focus { outline: none; border-bottom: 2px solid var(--qol-accent); box-shadow: none; }
-.qol-dl .qol-step__input.is-bad { border-bottom: 2px solid var(--qol-danger); }
-.qol-dl .qol-step__input.is-warn { border-bottom: 2px solid var(--qol-warn); }
-.qol-dl .qol-step:has(.is-bad) .qol-step__hint { color: var(--qol-danger); }
-.qol-dl .qol-step__hint { margin: 0; font-size: 12px; color: var(--qol-fg-2); white-space: normal; }

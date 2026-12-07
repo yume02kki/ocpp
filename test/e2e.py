@@ -368,6 +368,8 @@ try:
         set_shape(shape)
         n_shape = d.execute_script("return [...document.querySelectorAll('g[data-kind=node][data-type=workload] > g[data-test-id]')].filter(g => g.querySelector('.qol-shape')?.tagName === arguments[0]).length", tag)
         check(f"pod shape '{shape}' applies to every node", n_shape == 4, n_shape)
+        outl = d.execute_script("return [...document.querySelectorAll('g[data-kind=node][data-type=workload] > g[data-test-id]')].filter(g => g.querySelector('.qol-ring-shape path') && g.querySelector('.qol-inner-shape')).length")
+        check(f"'{shape}': status colours drawn as the shape's outline on every node", outl == 4, outl)
         flk = hover_cycle(shape)
         check(f"hovering never flashes the round/truncated look ({shape})", flk["frames"] > 20 and flk["trunc"] == 0 and flk["round"] == 0, flk)
         check(f"labels don't overlap with {shape} nodes", not d.execute_script(OVERLAP_JS))
@@ -378,7 +380,7 @@ try:
     check("selected hexagon keeps the console's selected styling", d.execute_script("const s = document.querySelector('g[data-kind=node] > g[data-test-id=\"storefront-frontend\"] .qol-shape'); return getComputedStyle(s).stroke") != d.execute_script("const s = document.querySelector('g[data-kind=node] > g[data-test-id=\"postgres-db\"] .qol-shape'); return getComputedStyle(s).stroke"))
     shot("31-topology-ring-hexagon")
     set_shape("circle")
-    check("back to circle removes our shapes", not css(".qol-shape") and not css("ellipse[data-qol-hidden]"))
+    check("back to circle removes our shapes", not css(".qol-shape, .qol-ring-shape, .qol-inner-shape") and not css("ellipse[data-qol-hidden]"))
     for b in css('[data-test-id="sidebar-close-button"]'):
         b.click(); time.sleep(1)
     # ── pod count: big number only ──
@@ -399,21 +401,18 @@ try:
     acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-dl__btn")]
     check("panel quick actions: restart, toggle, logs, copy, expand (PF link buttons)", acts == ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "term-expand"], acts)
     dts = [x.text for x in css("[data-qol=topo-card] dl.qol-dl > .qol-dl__pair > dt")]
-    check("laid out as a description list like Details", dts[:3] == ["Quick actions", "Pod count", "ConfigMaps"], dts)
+    check("laid out as a description list like Details", dts[:2] == ["Quick actions", "ConfigMaps"], dts)
     check("ConfigMaps are links to the ConfigMap", all(b.tag_name == "a" and "/configmaps/" in b.get_attribute("href") for b in css("[data-qol=topo-cm]")))
     sel_id = d.execute_script("return new URLSearchParams(location.search).get('selectId')")
     inview = d.execute_script("""const g = [...document.querySelectorAll('g[data-kind=node]')].find(x => x.dataset.id === arguments[0] && x.querySelector(':scope > g[data-test-id]'));
         const p = document.querySelector('[data-test=topology-sidepane]').getBoundingClientRect(); return g.getBoundingClientRect().right <= p.left + 1""", sel_id)
     check("selected node is panned clear of the side panel", inview)
-    ci = css("[data-qol=topo-count]")
-    check("pod count field shows the replicas", ci and ci[0].get_attribute("value") == "3", ci[0].get_attribute("value") if ci else None)
+    check("no pod-count row of our own (the console's ▲▼ and K / J / E do that)", not css("[data-qol=topo-count]") and "Pod count" not in css("[data-qol=topo-card]")[0].text)
     shot("32-topology-panel-actions")
-    if ci:
-        ci[0].click(); ci[0].send_keys(Keys.CONTROL, "a"); ci[0].send_keys("2"); ci[0].send_keys(Keys.ENTER)
-        check("typed count + Enter scales right away (no confirm dialog)", wait(lambda: replicas("storefront-frontend") == 2, 8) and not css("[data-qol=modal-cancel]"), replicas("storefront-frontend"))
-        wait(lambda: css("[data-qol=topo-count]"), 8); time.sleep(0.6)
-        d.execute_script("document.activeElement && document.activeElement.blur()"); ActionChains(d).send_keys("k").perform()
-        check("+ adds a pod", wait(lambda: replicas("storefront-frontend") == 3, 8), replicas("storefront-frontend"))
+    d.execute_script("document.activeElement && document.activeElement.blur()"); ActionChains(d).send_keys("j").perform()
+    check("J removes a pod", wait(lambda: replicas("storefront-frontend") == 2, 8), replicas("storefront-frontend"))
+    time.sleep(0.8); ActionChains(d).send_keys("k").perform()
+    check("K adds a pod", wait(lambda: replicas("storefront-frontend") == 3, 8), replicas("storefront-frontend"))
     wait(lambda: css("[data-qol=topo-copy]"), 8); time.sleep(0.5)
     css("[data-qol=topo-copy]")[0].click(); time.sleep(0.6)
     check("'Copy name' copies and keeps the selection", wait(lambda: any("storefront-frontend" in t.text for t in css(".qol-toast")), 4) and "selectId" in d.current_url,
@@ -558,7 +557,7 @@ try:
         if b.text == "Details": b.click()
     time.sleep(1)
     check("card stays when switching side-panel tabs", css("[data-qol=topo-card] [data-qol=topo-restart]"))
-    check("card shows the pod count", css("[data-qol=topo-count]")[0].get_attribute("value") == "3", css("[data-qol=topo-count]")[0].get_attribute("value"))
+    check("card knows the replica count", "3 replicas" in css("[data-qol=topo-workload]")[0].get_attribute("textContent"), css("[data-qol=topo-workload]")[0].get_attribute("textContent"))
     css("[data-qol=topo-logs]")[0].click()
     wait(lambda: len(set(d.execute_script("return [...document.querySelectorAll('.qol-logs__line')].map(l=>l.dataset.pod)"))) >= 3, 15)
     check("card 'All pod logs' streams the workload's pods", len(css(".qol-logs__chip")) == 3, len(css(".qol-logs__chip")))

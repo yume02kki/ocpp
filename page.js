@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.0' };
+  window.__ocpQol = { version: '1.7.1' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -881,33 +881,6 @@
     const linkBtn = (icon, label, title, onClick, { tid, danger, disabled } = {}) => el('button', {
       class: `pf-v5-c-button pf-m-link pf-m-inline qol-dl__btn${danger ? ' pf-m-danger' : ''}`, type: 'button', title, onclick: onClick, disabled: !!disabled, 'data-qol': tid,
     }, el('span', { class: 'pf-v5-c-button__icon pf-m-start' }, ico(icon)), label);
-    // pod count: the number itself is the field (click it, type, Enter; big jumps need a second Enter)
-    const wkey = `${w.ns}/${w.kind}/${w.name}`;
-    const cntInput = el('input', { class: 'qol-step__input', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false',
-      value: String(replicas ?? 0), 'aria-label': `Pods for ${w.name}`, title: tip('Click to type a pod count, Enter to scale', 'E'), disabled: !scalable, 'data-qol': 'topo-count' });
-    const hintText = saved != null ? `off · ${saved} saved${keys ? ' · T turns it on' : ''}` : keys ? 'K / J ±1 · E to type' : 'click to type';
-    const stepHint = el('span', { class: 'qol-step__hint', 'aria-live': 'polite', 'data-qol': 'topo-count-hint' }, hintText);
-    let armed = NaN;
-    const applyTyped = async () => {
-      const n = parseCount(cntInput.value), cur = replicas ?? 0;
-      if (!Number.isInteger(n)) { cntInput.classList.add('is-bad'); stepHint.textContent = 'Whole number, 0 or more'; return; }
-      if (n === cur) return cntInput.blur();
-      if (n > 50 && n > cur * 5 && armed !== n) { armed = n; cntInput.classList.add('is-warn'); stepHint.textContent = `${cur} → ${n}: Enter again`; return; }
-      try { toast(await scaleWorkload(w, n), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
-      refresh();
-    };
-    cntInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); applyTyped(); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cntInput.value = String(replicas ?? 0); cntInput.blur(); }
-      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault(); const n = parseCount(cntInput.value);
-        cntInput.value = String(Math.max(0, (Number.isInteger(n) ? n : 0) + (e.key === 'ArrowUp' ? 1 : -1))); cntInput.dispatchEvent(new Event('input'));
-      }
-    });
-    cntInput.addEventListener('input', () => { cntInput.classList.remove('is-bad', 'is-warn'); armed = NaN; stepHint.textContent = 'Enter to scale · Esc to cancel'; });
-    cntInput.addEventListener('focus', () => cntInput.select());
-    cntInput.addEventListener('blur', () => { if (!cntInput.classList.contains('is-warn')) { cntInput.value = String(replicas ?? 0); stepHint.textContent = hintText; cntInput.classList.remove('is-bad'); } });
-    const podCount = el('span', { class: 'qol-step', 'data-wkey': wkey, 'data-cur': String(replicas ?? 0) }, cntInput, stepHint);
     const cmLinks = cms.map((cm, i) => el('div', {}, el('a', { class: 'qol-dl__cm', href: BASE + `k8s/ns/${w.ns}/configmaps/${cm.name}`, title: tip(`Edit ${cm.name} here (${cm.how.join(', ')})`, i === 0 ? 'C' : ''), 'data-qol': 'topo-cm',
       onclick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); openCmEditor(w.ns, cm.name, w.name); } }, cm.name)));
     for (const old of card.querySelectorAll('.qol-term')) old.__dispose && old.__dispose();
@@ -919,11 +892,10 @@
           ? linkBtn('power', `Turn on (${saved})`, tip(`Back to ${saved} pods`, 'T'), () => doToggle(w, null, refresh), { tid: 'topo-toggle' })
           : linkBtn('power', 'Turn off', scalable ? tip('Scale to 0 and remember the count; toggle again to restore it', 'T') : 'Not scalable', () => doToggle(w, null, refresh), { tid: 'topo-toggle', danger: true, disabled: !scalable || !replicas }),
         linkBtn('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { tid: 'topo-logs' }),
-        linkBtn('copy', 'Copy name', `Copy "${w.name}"`, () => copyText(w.name), { tid: 'topo-copy' })), { wide: true }),
-      scalable ? pair('Pod count', [podCount, el('span', { class: 'qol-dl__sr', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` },
-        saved != null ? `off · ${saved} saved` : `${replicas ?? 0} replica${replicas === 1 ? '' : 's'}`)])
-        : pair('Kind', el('span', { 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, w.kind)),
-      cmLinks.length ? pair(cmLinks.length > 1 ? 'ConfigMaps' : 'ConfigMap', cmLinks) : pair('ConfigMap', el('span', { class: 'qol-muted' }, 'none')),
+        linkBtn('copy', 'Copy name', `Copy "${w.name}"`, () => copyText(w.name), { tid: 'topo-copy' }),
+        el('span', { class: 'qol-dl__sr', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` },
+          saved != null ? `off · ${saved} saved` : replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : w.kind)), { wide: true }),
+      cmLinks.length ? pair(cmLinks.length > 1 ? 'ConfigMaps' : 'ConfigMap', cmLinks, { wide: true }) : null,
       el('div', { class: 'qol-dl__pair qol-dl__pair--wide' },
         el('dt', { class: 'qol-dl__logs-head' }, 'Logs',
           el('button', { class: 'pf-v5-c-button pf-m-link pf-m-inline qol-dl__btn', type: 'button', title: 'Open a large log view with every pod', 'data-qol': 'term-expand',
@@ -1247,12 +1219,56 @@
     return ['circle', { cx, cy, r }];
   }
   const bodyGeom = (bg) => ({ cx: parseFloat(bg.getAttribute('cx')) || 52, cy: parseFloat(bg.getAttribute('cy')) || 52, r: parseFloat(bg.getAttribute('ry') || bg.getAttribute('r')) || 51 });
+  // Square / hexagon: the shape IS the pod. Its outline carries the console's status colours
+  // (running blue, pending, failed red, …) in the same proportions as the round donut, which
+  // is hidden; the white inner backing behind the icon takes the shape too.
+  const TAU = Math.PI * 2;
+  const normA = (a) => ((a % TAU) + TAU) % TAU;
+  function donutSlices(handler) {
+    const out = [];
+    for (const p of handler.querySelectorAll(':scope > g > g > path[role="presentation"]')) {
+      const d = p.getAttribute('d') || ''; if (!/A/i.test(d)) continue;
+      const cmds = [...d.matchAll(/([MLAZ])([^MLAZ]*)/gi)].map((m) => [m[1].toUpperCase(), (m[2].match(/-?[\d.]+(?:e-?\d+)?/gi) || []).map(Number)]);
+      if (!cmds.length || cmds[0][0] !== 'M') continue;
+      let [x, y] = cmds[0][1]; const a0 = Math.atan2(y, x); let prev = a0, sweep = 0, R = null;
+      for (const [c, n] of cmds.slice(1)) {
+        if (c !== 'A') break;
+        if (R == null) R = n[0]; else if (Math.abs(n[0] - R) > 0.01) break;
+        const a = Math.atan2(n[6], n[5]); let dlt = normA(a - prev);
+        if (dlt < 1e-6 && n[3]) dlt = TAU;
+        sweep += dlt; prev = a;
+      }
+      if (sweep < 1e-4) continue;
+      out.push({ color: p.style.fill || p.getAttribute('fill') || '#06c', start: normA(a0 + Math.PI / 2) / TAU, len: Math.min(1, sweep / TAU) });
+    }
+    return out;
+  }
+  // closed outline starting at top-centre, clockwise (so donut angles map onto it)
+  function outlinePath(shape, cx, cy, h) {
+    const f = (v) => v.toFixed(2);
+    if (shape === 'square') {
+      const c = h * 0.22;
+      return `M${f(cx)},${f(cy - h)}H${f(cx + h - c)}A${f(c)},${f(c)} 0 0 1 ${f(cx + h)},${f(cy - h + c)}V${f(cy + h - c)}A${f(c)},${f(c)} 0 0 1 ${f(cx + h - c)},${f(cy + h)}` +
+        `H${f(cx - h + c)}A${f(c)},${f(c)} 0 0 1 ${f(cx - h)},${f(cy + h - c)}V${f(cy - h + c)}A${f(c)},${f(c)} 0 0 1 ${f(cx - h + c)},${f(cy - h)}Z`;
+    }
+    const R = h / Math.cos(Math.PI / 6); // flat-top hexagon, h = apothem
+    const v = [-60, 0, 60, 120, 180, 240].map((a) => [cx + R * Math.cos((a * Math.PI) / 180), cy + R * Math.sin((a * Math.PI) / 180)]);
+    return `M${f(cx)},${f(cy - h)}` + v.map(([px, py]) => `L${f(px)},${f(py)}`).join('') + 'Z';
+  }
   function applyNodeShapes() {
     const shape = podShape();
     document.documentElement.dataset.qolShape = shape;
     for (const bg of document.querySelectorAll('g[data-kind="node"][data-type="workload"] ellipse.pf-topology__node__background')) {
       let mine = bg.nextElementSibling && bg.nextElementSibling.classList.contains('qol-shape') ? bg.nextElementSibling : null;
-      if (shape === 'circle') { if (mine) mine.remove(); if (bg.hasAttribute('data-qol-hidden')) bg.removeAttribute('data-qol-hidden'); continue; }
+      const node = bg.closest('g[data-kind="node"]');
+      const handler = node && node.querySelector('g[data-test-id="base-node-handler"]');
+      let ring = handler && handler.querySelector(':scope > .qol-ring-shape');
+      let inner = handler && handler.querySelector(':scope > .qol-inner-shape');
+      if (shape === 'circle') {
+        if (mine) mine.remove(); if (ring) ring.remove(); if (inner) inner.remove();
+        if (bg.hasAttribute('data-qol-hidden')) bg.removeAttribute('data-qol-hidden');
+        continue;
+      }
       const { cx, cy, r } = bodyGeom(bg);
       const sig = `${shape}|${cx}|${cy}|${r}`;
       if (mine && mine.dataset.sig !== sig) { mine.remove(); mine = null; }
@@ -1262,6 +1278,35 @@
         bg.after(mine);
       }
       if (!bg.hasAttribute('data-qol-hidden')) bg.setAttribute('data-qol-hidden', '');
+      if (!handler) continue;
+      // status outline from the (hidden) donut: same colours, same proportions
+      const slices = donutSlices(handler);
+      const hx = r * (43 / 51), sw = r * (8 / 51);
+      const rsig = `${shape}|${cx}|${cy}|${r}|` + slices.map((x) => `${x.color}:${x.start.toFixed(4)}:${x.len.toFixed(4)}`).join(',');
+      if (!ring || ring.dataset.sig !== rsig) {
+        if (ring) ring.remove();
+        const d = outlinePath(shape, cx, cy, hx);
+        const seg = (color, start, len) => svgEl('path', { d, pathLength: 1000, fill: 'none', stroke: color, 'stroke-width': sw.toFixed(2), 'stroke-linejoin': 'round',
+          'stroke-dasharray': `${(len * 1000).toFixed(2)} 1000`, 'stroke-dashoffset': (-start * 1000).toFixed(2) });
+        ring = svgEl('g', { class: 'qol-ring-shape', 'aria-hidden': 'true', 'data-sig': rsig });
+        for (const x of slices) {
+          if (x.start + x.len <= 1.0001) ring.append(seg(x.color, x.start, x.len));
+          else { ring.append(seg(x.color, x.start, 1 - x.start)); ring.append(seg(x.color, 0, x.start + x.len - 1)); }
+        }
+        const donut = handler.querySelector(':scope > g:not(.qol-ring-shape)');
+        if (donut) donut.after(ring); else handler.append(ring);
+      }
+      // inner backing behind the icon, same shape
+      const circ = handler.querySelector(':scope > circle');
+      if (circ) {
+        const ir = parseFloat(circ.getAttribute('r')) || 35, isig = `${shape}|${ir}`;
+        if (!inner || inner.dataset.sig !== isig) {
+          if (inner) inner.remove();
+          const [tag, attrs] = shapeGeom(shape, parseFloat(circ.getAttribute('cx')) || cx, parseFloat(circ.getAttribute('cy')) || cy, ir * 0.92);
+          inner = svgEl(tag, { ...attrs, class: 'qol-inner-shape', fill: circ.getAttribute('fill') || '#fff', 'data-sig': isig });
+          circ.after(inner);
+        }
+      }
     }
   }
 
@@ -1746,30 +1791,48 @@
   // K / J and the panel's − / + on one workload: presses within 450 ms add up to one scale call;
   // the panel's number shows the pending total straight away.
   const bumpQ = new Map();
+  // the side panel's pod circle shows the new count the moment K / J is pressed (and keeps
+  // showing it while the scale call runs), instead of waiting for the console to catch up
+  let ringOv = null; // { key, value, until }
+  const sideRingText = () => document.querySelector('[data-test="topology-sidepane"] .resource-overview__pod-counts text.pod-ring__center-text');
+  function applyRingOverride() {
+    if (!ringOv) return;
+    const sel = Date.now() <= ringOv.until && document.querySelector('[data-test="topology-sidepane"]') && topologySelection();
+    if (!sel || `${sel.ns}/${sel.model.kind}/${sel.name}` !== ringOv.key) { ringOv = null; return; }
+    const t = sideRingText(); const ts = t ? t.querySelectorAll('tspan') : [];
+    if (!ts.length) return;
+    const want = String(ringOv.value), label = ringOv.value === 1 ? 'Pod' : 'Pods';
+    if (ts[0].textContent !== want) ts[0].textContent = want;
+    if (ts[1] && ts[1].textContent !== label) ts[1].textContent = label;
+  }
+  setInterval(applyRingOverride, 150);
   function bumpWorkload(w, d) {
     if (!(w.model && w.model.scalable)) return toast(`${w.kind} ${w.name} can't be scaled`, 'info', 2500);
     const key = `${w.ns}/${w.kind}/${w.name}`;
     let q = bumpQ.get(key);
-    if (!q) bumpQ.set(key, q = { pending: 0, timer: 0 });
-    q.pending += d;
-    const step = document.querySelector(`.qol-step[data-wkey="${CSS.escape(key)}"]`);
-    if (step) {
-      const inp = step.querySelector('.qol-step__input'), cur = parseInt(step.dataset.cur, 10) || 0;
-      inp.value = String(Math.max(0, cur + q.pending)); inp.classList.add('is-pending');
+    if (!q) {
+      // start from what the circle shows now (the card's own count as a fallback)
+      const sel = document.querySelector('[data-test="topology-sidepane"]') && topologySelection();
+      const t = sel && `${sel.ns}/${sel.model.kind}/${sel.name}` === key && sideRingText(), shown = t && parseInt(t.textContent, 10);
+      bumpQ.set(key, q = { pending: 0, timer: 0, base: Number.isInteger(shown) ? shown : null });
     }
+    q.pending += d;
+    if (q.base != null) { ringOv = { key, value: Math.max(0, q.base + q.pending), until: Date.now() + 15000 }; applyRingOverride(); }
     clearTimeout(q.timer);
     q.timer = setTimeout(async () => {
       bumpQ.delete(key);
       const go = async (cur, n) => {
         try { await scaleWorkload(w, n); toast(`${w.name}: ${cur} → ${n} pod${n === 1 ? '' : 's'}`, 'success', 2000); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
-        topoKey = ''; schedule(); refreshSoon();
+        if (ringOv && ringOv.key === key) { ringOv.value = n; ringOv.until = Date.now() + 5000; }
+        schedule(); refreshSoon(); // (the card shows no count: no rebuild, so the log stream keeps going)
       };
+      const drop = () => { if (ringOv && ringOv.key === key) ringOv.until = 0; };
       let cur;
-      try { cur = await workloadReplicas(w) ?? 0; } catch (e) { return toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
+      try { cur = await workloadReplicas(w) ?? 0; } catch (e) { drop(); return toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
       const n = Math.max(0, cur + q.pending);
-      if (n === cur) { topoKey = ''; schedule(); return; }
+      if (n === cur) return drop();
       // stepping down to nothing is easy to do by accident: ask (Turn off is the deliberate way)
-      if (n === 0) { topoKey = ''; schedule(); return confirmBar(`Scale ${w.name} to 0 pods? (T turns it off and remembers ${cur})`, () => go(cur, 0)); }
+      if (n === 0) { drop(); return confirmBar(`Scale ${w.name} to 0 pods? (T turns it off and remembers ${cur})`, () => go(cur, 0)); }
       go(cur, n);
     }, 450);
   }

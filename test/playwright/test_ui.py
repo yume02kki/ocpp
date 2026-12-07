@@ -87,11 +87,12 @@ def test_no_ring_and_actions_in_panel(page):
     tab("Details").click(); page.wait_for_timeout(700)
     assert page.evaluate("window.__term === document.querySelector('[data-qol=topo-card] .qol-term')"), "same terminal after switching tabs"
     assert page.locator("[data-qol=topo-card]").count() == 1
-    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-count", "topo-cm", "term-expand"]:
+    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-cm", "term-expand"]:
         assert card.locator(f"[data-qol={tid}]").count() >= 1, tid
     # buttons, not links; no accent stripe on the card
+    assert page.locator("[data-qol=topo-count]").count() == 0 and "Pod count" not in card.inner_text(), "no pod-count row of our own"
     # laid out like the console's Details: a description list, PatternFly link buttons, no box
-    assert card.locator("dl.qol-dl > .qol-dl__pair > dt").all_inner_texts()[:3] == ["Quick actions", "Pod count", "ConfigMaps"]
+    assert card.locator("dl.qol-dl > .qol-dl__pair > dt").all_inner_texts()[:2] == ["Quick actions", "ConfigMaps"]
     assert card.evaluate("e => getComputedStyle(e).borderTopWidth + ' ' + getComputedStyle(e).backgroundColor") in ("0px rgba(0, 0, 0, 0)", "0px transparent")
     for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy"]:
         assert "pf-m-link" in card.locator(f"[data-qol={tid}]").get_attribute("class")
@@ -145,67 +146,42 @@ def test_selected_node_is_never_left_under_the_panel(page):
         assert nb["x"] + nb["width"] <= pane["x"] + 1, f"{sel} sits under the side panel"
 
 
-def test_panel_count_click_to_type_and_k_shows_pending(page):
+def edit_count(page, value):
+    blur(page); page.keyboard.press("e")
+    ed = page.locator("[data-qol=count-edit]"); ed.wait_for()
+    ed.fill(""); ed.type(value); ed.press("Enter")
+    return ed
+
+
+def test_count_typed_in_one_go(page):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        inp = page.locator("[data-qol=topo-count]")
-        inp.click()
-        assert inp.evaluate("e => e === document.activeElement && e.selectionStart === 0 && e.selectionEnd === e.value.length"), "click selects the number"
-        page.keyboard.press("Escape"); blur(page)
-        page.keyboard.press("k"); page.keyboard.press("k")
-        assert inp.input_value() == str(before + 2), "shows the pending count at once"
-        wait_replicas(page, SF_DEP, before + 2)
-    finally:
-        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
-
-
-def test_stepping_down_to_zero_asks_first(page):
-    topo(page); click_node(page, "postgres-db")  # 1 pod
-    dep = f"/apis/apps/v1/namespaces/{NS}/statefulsets/postgres-db"
-    try:
-        page.evaluate("document.activeElement && document.activeElement.blur()")
-        page.keyboard.press("j")
-        bar = page.locator("[data-qol=confirm-bar]"); bar.wait_for()
-        assert "to 0 pods" in bar.inner_text()
-        page.keyboard.press("Escape"); page.wait_for_timeout(600)
-        assert k8s(page, dep)["spec"]["replicas"] == 1
-    finally:
-        k8s(page, dep, "PATCH", {"spec": {"replicas": 1}})
-
-
-def test_panel_count_typed_in_one_go(page):
-    topo(page); click_node(page, SF)
-    before = k8s(page, SF_DEP)["spec"]["replicas"]
-    try:
-        inp = page.locator("[data-qol=topo-count]")
-        inp.fill(str(before + 1)); inp.press("Enter")
+        edit_count(page, str(before + 1))
         wait_replicas(page, SF_DEP, before + 1)
         assert page.locator(".pf-v5-c-modal-box, .qol-modal-back").count() == 0, "no confirmation dialog"
     finally:
         k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
 
 
-def test_panel_count_big_jump_needs_second_enter(page):
+def test_count_big_jump_needs_second_enter(page):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
-    inp = page.locator("[data-qol=topo-count]")
-    inp.fill("5000"); inp.press("Enter"); page.wait_for_timeout(800)
+    ed = edit_count(page, "5000"); page.wait_for_timeout(800)
     assert k8s(page, SF_DEP)["spec"]["replicas"] == before
-    assert "Enter again" in page.locator("[data-qol=topo-count-hint]").inner_text()
+    assert "Enter again" in page.locator("[data-qol=count-edit-hint]").inner_text()
     shot(page, "scale-big-jump")
-    inp.press("Escape")  # don't actually do it
-    assert inp.input_value() == str(before)
+    ed.press("Escape")  # don't actually do it
 
 
 @pytest.mark.parametrize("bad", ["-1", "abc", "", "1.5", "99999"])
-def test_panel_count_rejects_bad_input(page, bad):
+def test_count_rejects_bad_input(page, bad):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
-    inp = page.locator("[data-qol=topo-count]")
-    inp.fill(""); inp.type(bad); inp.press("Enter")
+    ed = edit_count(page, bad)
     page.wait_for_timeout(1200)
     assert k8s(page, SF_DEP)["spec"]["replicas"] == before
+    if page.locator("[data-qol=count-edit]").count(): ed.press("Escape")
 
 
 def test_k_j_change_pod_count(page):
@@ -215,6 +191,28 @@ def test_k_j_change_pod_count(page):
     try:
         page.keyboard.press("k"); page.keyboard.press("k"); page.keyboard.press("j")
         wait_replicas(page, SF_DEP, before + 1)
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_k_j_update_the_side_panel_circle_instantly(page):
+    topo(page); click_node(page, SF)
+    page.locator("[data-test=topology-sidepane] .co-m-horizontal-nav__menu-item button", has_text="Details").first.click(); page.wait_for_timeout(600)
+    ring = "[data-test=topology-sidepane] .resource-overview__pod-counts text.pod-ring__center-text tspan"
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    page.wait_for_function(f"document.querySelector('{ring}')?.textContent === '{before}'")
+    page.evaluate("window.__term = document.querySelector('[data-qol=topo-card] .qol-term')")
+    try:
+        blur(page)
+        t0 = time.time(); page.keyboard.press("k")
+        page.wait_for_function(f"document.querySelector('{ring}').textContent === '{before + 1}'", timeout=1000)
+        assert time.time() - t0 < 0.5, "circle updates right away"
+        page.keyboard.press("k")
+        page.wait_for_function(f"document.querySelector('{ring}').textContent === '{before + 2}'", timeout=1000)
+        wait_replicas(page, SF_DEP, before + 2)
+        page.wait_for_timeout(2500)
+        assert page.locator(ring).first.text_content() == str(before + 2), "keeps showing the new count"
+        assert page.evaluate("window.__term === document.querySelector('[data-qol=topo-card] .qol-term')"), "log stream not restarted by scaling"
     finally:
         k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
 
@@ -453,6 +451,36 @@ def test_popup_shape_change_live(page, popup):
     try:
         page.wait_for_function("document.documentElement.dataset.qolShape === 'hexagon' && document.querySelectorAll('.qol-shape').length >= 4")
         shot(page, "hexagon")
+    finally:
+        popup.locator("input[name=podShape][value=circle]").check(force=True)
+    page.wait_for_function("document.documentElement.dataset.qolShape === 'circle'")
+    assert page.locator(".qol-ring-shape, .qol-inner-shape").count() == 0, "circle mode puts the console's donut back"
+
+
+@pytest.mark.parametrize("shape", ["square", "hexagon"])
+def test_shape_outline_is_the_status_ring(page, popup, shape):
+    """The shape is the pod: its outline carries the status colours (same proportions as the
+    hidden round donut), and the round donut and white disc are gone."""
+    topo(page)
+    popup.locator(f"input[name=podShape][value={shape}]").check(force=True)
+    try:
+        page.wait_for_function("document.querySelectorAll('g[data-kind=node][data-type=workload] .qol-ring-shape path').length >= 4")
+        page.wait_for_timeout(600)
+        res = page.evaluate("""[...document.querySelectorAll('g[data-kind=node][data-type=workload]')].filter(g => g.querySelector(':scope > g[data-test-id]')).map(g => {
+            const h = g.querySelector('g[data-test-id=base-node-handler]');
+            const donut = [...h.querySelectorAll(':scope > g:not(.qol-ring-shape) path[role=presentation]')].filter(p => /A/.test(p.getAttribute('d')));
+            const segs = [...h.querySelectorAll('.qol-ring-shape path')];
+            const total = segs.reduce((a, p) => a + parseFloat(p.getAttribute('stroke-dasharray')), 0);
+            return { name: g.querySelector(':scope > g[data-test-id]').dataset.testId,
+              donutColors: [...new Set(donut.map(p => p.style.fill))].sort(), segColors: [...new Set(segs.map(p => p.getAttribute('stroke')))].sort(),
+              total, donutVisible: donut.some(p => getComputedStyle(p).visibility !== 'hidden'),
+              discVisible: getComputedStyle(h.querySelector(':scope > circle')).visibility !== 'hidden', inner: !!h.querySelector('.qol-inner-shape') }; })""")
+        assert len(res) == 4, res
+        for r in res:
+            assert r["segColors"] == r["donutColors"], r
+            assert abs(r["total"] - 1000) < 5, f"outline covers the whole shape: {r}"
+            assert not r["donutVisible"] and not r["discVisible"] and r["inner"], r
+        shot(page, f"shape-{shape}")
     finally:
         popup.locator("input[name=podShape][value=circle]").check(force=True)
     page.wait_for_function("document.documentElement.dataset.qolShape === 'circle'")
