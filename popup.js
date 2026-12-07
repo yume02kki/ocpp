@@ -3,9 +3,8 @@ const OPTIONS = [
   ['singleLineNames', 'One line per name in tables', 'Keeps each name on a single line; columns widen to fit.', false],
   ['findOverlay', 'Ctrl+F search', 'Lists: finds across all rows (lists are virtualized). Topology: jumps into "Find by name". Press Ctrl+F twice for native find.', true],
   ['selection', 'Pod selection + hotbar', 'Checkboxes on pod rows; hotbar to restart, scale, delete, stream logs.', true],
-  ['radialMenu', 'Quick-action ring in topology', 'Clicking a node fans out: restart rollout, scale (type a number, Enter), ConfigMap editor, copy name. Esc closes it.', true],
   ['groupColors', 'Color application groups', 'Each application group gets its own pastel color, picked from its name so it stays the same everywhere. Click a group in topology to recolor it.', true],
-  ['vimKeys', 'Single-key shortcuts in topology', 'With a node selected: R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
+  ['vimKeys', 'Single-key shortcuts in topology', 'H / L move between nodes, K / J pods ±1, R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
   ['highlightRows', 'Highlight unhealthy pods', 'Tints CrashLoopBackOff / error rows red, pending rows amber, restarts in red.', true],
   ['copyButtons', 'Copy-name buttons', 'Adds ⧉ next to names in lists and page titles.', true],
 ];

@@ -16,7 +16,6 @@
     highlightRows: true,
     copyButtons: true,
     selection: true,
-    radialMenu: true,
     podShape: 'circle',
     groupColors: true,
     vimKeys: true,

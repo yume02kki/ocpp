@@ -50,122 +50,192 @@ def test_group_boxes_do_not_cover_each_other(page):
     assert not [(i, j) for i in range(3) for j in range(i + 1, 3) if rects_overlap(gs[i], gs[j], 2)]
 
 
-# ── ring ─────────────────────────────────────────────────────────────────────
-def test_ring_opens_fast_and_fully_visible(page):
+# ── side-panel quick actions ─────────────────────────────────────────────────
+SF = "storefront-frontend"
+SF_DEP = f"/apis/apps/v1/namespaces/{NS}/deployments/{SF}"
+
+
+def wait_replicas(page, dep, want, t=8):
+    t0 = time.time()
+    while k8s(page, dep)["spec"]["replicas"] != want:
+        assert time.time() - t0 < t, f"replicas never became {want}"; page.wait_for_timeout(200)
+
+
+def test_no_ring_and_actions_in_panel(page):
     topo(page)
-    t0 = time.time(); node(page, "storefront-frontend").click()
-    page.wait_for_selector("[data-qol=ring]"); dt = time.time() - t0
-    assert dt < 0.6, f"ring took {dt:.2f}s"
-    page.wait_for_timeout(1200)  # side panel slides in; ring re-fits
-    graph = page.locator("svg.pf-topology-visualization-surface__svg, [data-test=topology] svg").first.bounding_box()
-    pane = page.locator("[data-test=topology-sidepane]").bounding_box()
-    for b in page.locator("[data-qol=ring] .qol-ring__bg").all():
-        r = b.bounding_box()
-        assert r["x"] >= graph["x"] and r["y"] >= graph["y"] and r["x"] + r["width"] <= pane["x"], f"ring button off-screen/under panel {r}"
-    shot(page, "ring")
+    t0 = time.time(); node(page, SF).click()
+    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {SF}"]'); dt = time.time() - t0
+    assert dt < 3, f"panel actions took {dt:.2f}s"
+    page.wait_for_timeout(800)
+    assert page.locator(".qol-ring, [data-qol=ring]").count() == 0
+    card = page.locator("[data-qol=topo-card]")
+    assert "Routes" not in card.inner_text() and page.locator("[data-qol=topo-routes]").count() == 0
+    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-count", "topo-inc", "topo-dec", "topo-cm"]:
+        assert card.locator(f"[data-qol={tid}]").count() >= 1, tid
+    # buttons, not links; no accent stripe on the card
+    assert page.locator("[data-qol=topo-cm]").first.evaluate("e => e.tagName") == "BUTTON"
+    assert card.evaluate("e => getComputedStyle(e).borderLeftWidth") == "1px"
+    # key hints shown on the tiles
+    assert card.locator("[data-qol=topo-restart] kbd").inner_text() == "R"
+    assert card.locator("[data-qol=topo-toggle] kbd").inner_text() == "T"
+    assert card.locator("[data-qol=topo-cm] kbd").first.inner_text() == "C"
+    # tiles are the same height and don't overflow their grid cells
+    hs = {round(b.bounding_box()["height"]) for b in card.locator(".qol-act").all()}
+    assert len(hs) == 1, hs
+    shot(page, "panel-actions")
 
 
-def test_ring_is_keyboard_usable(page):
-    topo(page); click_node(page, "storefront-frontend")
-    btns = page.locator("[data-qol=ring] [role=button]")
-    assert btns.count() == 5
-    names = [btns.nth(i).get_attribute("aria-label") for i in range(5)]
-    assert all(names), names
-    # a keyboard user reaches the ring with Tab right after selecting the node
-    for i in range(6):
-        page.keyboard.press("Tab")
-        if page.evaluate("!!document.activeElement.closest('[data-qol=ring]')"): break
-    assert page.evaluate("document.activeElement.getAttribute('data-qol')") == "ring-restart", f"Tab reached {page.evaluate('document.activeElement.outerHTML.slice(0, 80)')} after {i + 1} presses"
-    assert i <= 1, f"{i + 1} Tab presses to reach the ring"
-    for _ in range(4): page.keyboard.press("Tab")
-    page.wait_for_timeout(250)
-    assert page.evaluate("getComputedStyle(document.querySelector('[data-qol=ring-copy] .qol-ring__cap')).opacity") == "1", "caption on keyboard focus"
-    page.keyboard.press("Enter")
+def test_panel_copy_button(page):
+    topo(page); click_node(page, SF)
+    page.locator("[data-qol=topo-copy]").click()
     # the mock console is plain http (no navigator.clipboard), so the copy uses the fallback; the toast says what was copied
-    page.wait_for_selector(".qol-toast:has-text('storefront-frontend')")
+    page.wait_for_selector(f".qol-toast:has-text('{SF}')")
 
 
-def test_ring_follows_zoom_and_drag(page):
-    topo(page); click_node(page, "postgres-db")
-    def offset():
-        n = node(page, "postgres-db").bounding_box(); r = page.locator("[data-qol=ring-scale] .qol-ring__bg").bounding_box()
-        return (r["x"] + r["width"] / 2 - n["x"] - n["width"] / 2) / n["width"], (r["y"] + r["height"] / 2 - n["y"] - n["height"] / 2) / n["height"]
-    a = offset()
-    page.locator(".pf-topology-control-bar button").first.click()  # zoom in
-    page.wait_for_timeout(1800)  # zoom animates
-    b = offset()
-    assert abs(a[0] - b[0]) < 0.08 and abs(a[1] - b[1]) < 0.08, (a, b)
-    n = node(page, "postgres-db").bounding_box()
-    page.mouse.move(n["x"] + n["width"] / 2, n["y"] + n["height"] / 2); page.mouse.down()
-    page.mouse.move(n["x"] + n["width"] / 2 - 60, n["y"] + n["height"] / 2 + 30, steps=8); page.mouse.up()
-    page.wait_for_timeout(500)
-    c = offset()
-    assert abs(a[0] - c[0]) < 0.08 and abs(a[1] - c[1]) < 0.08, (a, c)
+def test_panel_is_keyboard_usable(page):
+    topo(page); click_node(page, SF)
+    page.locator("[data-qol=topo-restart]").focus()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.dataset.qol") == "topo-toggle"
+    names = page.evaluate("[...document.querySelectorAll('[data-qol=topo-card] .qol-act')].map(b => b.title)")
+    assert all(names), names
 
 
 def test_rapid_node_switching_leaves_one_of_everything(page):
-    topo(page)
-    for _ in range(4):
-        for w in WORKLOADS:
-            node(page, w).click(); page.wait_for_timeout(120)
+    topo(page); click_node(page, SF)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    for _ in range(4 * len(WORKLOADS) + 1):
+        page.keyboard.press("l"); page.wait_for_timeout(120)
     page.wait_for_timeout(2500)
-    assert page.locator("[data-qol=ring]").count() == 1
     assert page.locator(".qol-term").count() == 1
     assert page.locator("[data-qol=topo-card]").count() == 1
-    assert "postgres-db" in page.locator("[data-test=topology-sidepane]").inner_text()
+    assert page.locator("[data-qol=topo-restart]").count() == 1
+    sel = page.evaluate("new URLSearchParams(location.search).get('selectId')")
+    name = page.evaluate(f"document.querySelector('g[data-kind=node][data-id=\"{sel}\"] > g[data-test-id]').dataset.testId")
+    assert page.locator("[data-qol=topo-workload]").get_attribute("title").endswith(" " + name)
 
 
-def test_esc_peels_one_layer_at_a_time(page):
-    topo(page); click_node(page, "storefront-frontend")
-    page.locator("[data-qol=ring-scale]").click()
-    page.wait_for_selector("[data-qol=ring-scale-input]")
-    page.keyboard.press("Escape")
-    assert page.locator("[data-qol=ring-scale-pop]").count() == 0 and page.locator("[data-qol=ring]").count() == 1
-    page.keyboard.press("Escape")
-    assert page.locator("[data-qol=ring]").count() == 0
-    assert page.locator("[data-test=topology-sidepane]").count() == 1, "side panel should stay open"
+def test_selected_node_is_never_left_under_the_panel(page):
+    topo(page)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    for _ in range(len(WORKLOADS)):
+        page.keyboard.press("l"); page.wait_for_timeout(1400)
+        pane = page.locator("[data-test=topology-sidepane]").bounding_box()
+        sel = page.evaluate("new URLSearchParams(location.search).get('selectId')")
+        nb = page.locator(f'g[data-kind=node][data-id="{sel}"]').first.bounding_box()
+        assert nb["x"] + nb["width"] <= pane["x"] + 1, f"{sel} sits under the side panel"
 
 
-def test_scale_big_jump_needs_second_enter(page):
-    topo(page); click_node(page, "storefront-frontend")
-    dep = f"/apis/apps/v1/namespaces/{NS}/deployments/storefront-frontend"
-    before = k8s(page, dep)["spec"]["replicas"]
-    page.locator("[data-qol=ring-scale]").click()
-    inp = page.locator("[data-qol=ring-scale-input]")
+def test_panel_stepper_plus_minus_batches(page):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        for _ in range(2): page.locator("[data-qol=topo-inc]").click()
+        assert page.locator("[data-qol=topo-count]").input_value() == str(before + 2), "shows the pending count at once"
+        wait_replicas(page, SF_DEP, before + 2)
+        page.wait_for_function(f"document.querySelector('[data-qol=topo-count]')?.value === '{before + 2}'")
+        page.locator("[data-qol=topo-dec]").click()
+        wait_replicas(page, SF_DEP, before + 1)
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_stepping_down_to_zero_asks_first(page):
+    topo(page); click_node(page, "postgres-db")  # 1 pod
+    dep = f"/apis/apps/v1/namespaces/{NS}/statefulsets/postgres-db"
+    try:
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+        page.keyboard.press("j")
+        bar = page.locator("[data-qol=confirm-bar]"); bar.wait_for()
+        assert "to 0 pods" in bar.inner_text()
+        page.keyboard.press("Escape"); page.wait_for_timeout(600)
+        assert k8s(page, dep)["spec"]["replicas"] == 1
+    finally:
+        k8s(page, dep, "PATCH", {"spec": {"replicas": 1}})
+
+
+def test_panel_count_typed_in_one_go(page):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        inp = page.locator("[data-qol=topo-count]")
+        inp.fill(str(before + 1)); inp.press("Enter")
+        wait_replicas(page, SF_DEP, before + 1)
+        assert page.locator(".pf-v5-c-modal-box, .qol-modal-back").count() == 0, "no confirmation dialog"
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_panel_count_big_jump_needs_second_enter(page):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    inp = page.locator("[data-qol=topo-count]")
     inp.fill("5000"); inp.press("Enter"); page.wait_for_timeout(800)
-    assert k8s(page, dep)["spec"]["replicas"] == before
-    assert "Enter again" in page.locator("[data-qol=ring-scale-hint]").inner_text()
+    assert k8s(page, SF_DEP)["spec"]["replicas"] == before
+    assert "Enter again" in page.locator("[data-qol=topo-count-hint]").inner_text()
     shot(page, "scale-big-jump")
     inp.press("Escape")  # don't actually do it
+    assert inp.input_value() == str(before)
 
 
 @pytest.mark.parametrize("bad", ["-1", "abc", "", "1.5", "99999"])
-def test_scale_rejects_bad_input(page, bad):
-    topo(page); click_node(page, "storefront-frontend")
-    before = k8s(page, f"/apis/apps/v1/namespaces/{NS}/deployments/storefront-frontend")["spec"]["replicas"]
-    page.locator("[data-qol=ring-scale]").click()
-    inp = page.locator("[data-qol=ring-scale-input]")
+def test_panel_count_rejects_bad_input(page, bad):
+    topo(page); click_node(page, SF)
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    inp = page.locator("[data-qol=topo-count]")
     inp.fill(""); inp.type(bad); inp.press("Enter")
     page.wait_for_timeout(1200)
-    assert k8s(page, f"/apis/apps/v1/namespaces/{NS}/deployments/storefront-frontend")["spec"]["replicas"] == before
+    assert k8s(page, SF_DEP)["spec"]["replicas"] == before
 
 
-def test_scale_in_one_go(page):
-    topo(page); click_node(page, "payment-gateway-settlement-reconciliation-worker-eu-west")
-    dep = f"/apis/apps/v1/namespaces/{NS}/deployments/payment-gateway-settlement-reconciliation-worker-eu-west"
-    before = k8s(page, dep)["spec"]["replicas"]
+def test_k_j_change_pod_count(page):
+    topo(page); click_node(page, SF)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        page.locator("[data-qol=ring-scale]").click()
-        inp = page.locator("[data-qol=ring-scale-input]")
-        assert inp.evaluate("e => e === document.activeElement"), "input focused right away"
-        inp.fill(str(before + 1)); inp.press("Enter")
-        t0 = time.time()
-        while k8s(page, dep)["spec"]["replicas"] != before + 1:
-            assert time.time() - t0 < 6, "not scaled"; page.wait_for_timeout(200)
-        assert page.locator("[data-qol=ring-scale-pop]").count() == 0, "popover closes after Enter"
-        assert page.locator(".pf-v5-c-modal-box, .qol-modal-back").count() == 0, "no confirmation dialog"
+        page.keyboard.press("k"); page.keyboard.press("k"); page.keyboard.press("j")
+        wait_replicas(page, SF_DEP, before + 1)
     finally:
-        k8s(page, dep, "PATCH", {"spec": {"replicas": before}})
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
+def test_h_l_walk_all_nodes_and_wrap(page):
+    topo(page); click_node(page, SF)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    order = page.evaluate("""[...new Map([...document.querySelectorAll('g[data-kind=node][data-type=workload]')]
+        .filter(g => g.querySelector(':scope > g[data-test-id]') && g.querySelector('.pf-topology__node__background')).map(g => [g.dataset.id, g])).values()]
+        .map(g => { const r = g.querySelector('.pf-topology__node__background').getBoundingClientRect(); return [g.dataset.id, r.left + r.width / 2, r.top + r.height / 2]; })
+        .sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0])""")
+    sel = lambda: page.evaluate("new URLSearchParams(location.search).get('selectId')")
+    start = sel(); i = order.index(start); seen = []
+    for _ in range(len(order)):
+        page.keyboard.press("l"); page.wait_for_timeout(350); seen.append(sel())
+    assert seen[0] == order[(i + 1) % len(order)]
+    assert seen[-1] == start, "wraps back to where it started"
+    assert set(seen) == set(order), "visits every workload"
+    page.keyboard.press("h"); page.wait_for_timeout(350)
+    assert sel() == order[(i - 1) % len(order)]
+
+
+def test_h_l_cycle_search_matches(page):
+    topo(page)
+    inp = page.locator(".odc-topology-filter-bar input[type=text]:not([aria-autocomplete]), .odc-topology-filter-bar input[type=search]").first
+    page.keyboard.press("/"); inp.type("o"); page.wait_for_timeout(500)
+    ids = page.evaluate("[...new Set(window.__ocpQol.search.entries.map(e => e.id))]")
+    assert len(ids) >= 2
+    page.keyboard.press("Enter"); page.wait_for_timeout(700)
+    assert inp.input_value() == "o", "query stays after Enter"
+    sel = lambda: page.evaluate("new URLSearchParams(location.search).get('selectId')")
+    first = sel(); seen = [first]
+    for _ in range(len(ids) - 1):
+        page.keyboard.press("l"); page.wait_for_timeout(500); seen.append(sel())
+    assert set(seen) == set(ids) and len(seen) == len(set(seen)), f"each L goes to a new matching node: {seen}"
+    page.keyboard.press("l"); page.wait_for_timeout(500)
+    assert sel() == first, "wraps"
+    page.keyboard.press("h"); page.wait_for_timeout(500)
+    assert sel() == seen[-1], "H goes back"
+    page.keyboard.press("Escape"); page.wait_for_timeout(300)
+    assert inp.input_value() == "", "Esc clears the held search"
 
 
 # ── side panel ───────────────────────────────────────────────────────────────
@@ -451,7 +521,7 @@ def test_toggle_off_and_back_on(page):
     topo(page); click_node(page, PAY)
     n = k8s(page, PAY_DEP)["spec"]["replicas"]
     try:
-        page.locator("[data-qol=ring-toggle]").click()
+        page.locator("[data-qol=topo-toggle]").click()
         page.wait_for_selector("[data-qol=modal-confirm]")
         assert "Turn off" in page.locator(".qol-modal").inner_text()
         page.keyboard.press("Enter")
@@ -495,7 +565,7 @@ def test_slash_search_enter_selects(page):
     topo(page)
     page.keyboard.press("/"); page.keyboard.type("postgres"); page.wait_for_timeout(300); page.keyboard.press("Enter")
     page.wait_for_function("new URLSearchParams(location.search).get('selectId')")
-    page.wait_for_selector("[data-qol=ring][data-name=postgres-db]")
+    page.wait_for_selector('[data-qol=topo-workload][title$=" postgres-db"]')
 
 
 def test_R_confirm_bar_enter_and_esc(page):
@@ -510,7 +580,7 @@ def test_R_confirm_bar_enter_and_esc(page):
     shot(page, "confirm-bar")
     page.keyboard.press("Escape")
     assert bar.count() == 0 and stamp() == before
-    assert page.locator("[data-qol=ring]").count() == 1, "Esc on the bar doesn't also close the ring"
+    assert page.locator("[data-qol=topo-card]").count() == 1, "Esc on the bar doesn't also close the side panel"
     page.keyboard.press("R"); bar.wait_for(); page.keyboard.press("Enter")
     page.wait_for_selector(".qol-toast--success")
     t0 = time.time()
@@ -557,7 +627,7 @@ def test_C_opens_configmap(page):
     topo(page); click_node(page, "storefront-frontend")  # two: a picker
     page.wait_for_timeout(500)
     page.keyboard.press("c")
-    page.wait_for_selector("[data-qol=ring-pop]")
+    page.wait_for_selector("[data-qol=cm-pick]")
 
 
 # ── multi-select: Ctrl+click nodes / groups ──────────────────────────────────
@@ -579,7 +649,7 @@ def test_ctrl_click_nodes_and_groups(page):
     bar = page.locator("[data-qol=msel-bar]"); bar.wait_for()
     assert msel_ids(page) == sorted(["storefront-frontend", PAY])
     assert "2 selected" in bar.inner_text()
-    assert page.locator("[data-qol=ring]").count() == 0, "Ctrl+click doesn't select/open the ring"
+    assert not page.evaluate("new URLSearchParams(location.search).get('selectId')"), "Ctrl+click doesn't select the node"
     group_label(page, "backend").click(modifiers=["Control"], force=True)
     page.wait_for_function("document.querySelectorAll('g[data-qol-msel]').length === 4")
     assert "4 selected" in bar.inner_text()
@@ -595,11 +665,11 @@ def test_ctrl_click_nodes_and_groups(page):
 
 def test_ctrl_click_starts_from_current_selection_and_plain_click_clears(page):
     topo(page); click_node(page, "postgres-db")
-    node(page, PAY).click(modifiers=["Control"])  # (inventory-sync sits under postgres-db's ring)
+    node(page, PAY).click(modifiers=["Control"])
     assert msel_ids(page) == sorted([PAY, "postgres-db"])
     node(page, PAY).click()  # plain click
     page.wait_for_selector("[data-qol=msel-bar]", state="detached")
-    page.wait_for_selector(f"[data-qol=ring][data-name='{PAY}']")
+    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {PAY}"]')
 
 
 def test_multi_count_up_down(page):

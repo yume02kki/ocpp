@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.4.0' };
+  window.__ocpQol = { version: '1.5.0' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -632,7 +632,7 @@
   }
 
   // ─────────────────────────────── topology (graph) ───────────────────────────
-  // One click on a node opens the console's side panel. We put a QOL card at the top
+  // of it (pod count, actions, ConfigMaps, logs) so nothing needs a second click.
   // of it — routes first, then workload actions — so nothing needs a second click.
   const WORKLOAD_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'DeploymentConfig', 'ReplicaSet', 'ReplicationController'];
   function topologySelection() {
@@ -642,21 +642,6 @@
     return tgt.model && tgt.name ? tgt : null;
   }
   const labelsMatch = (sel, labels) => sel && Object.keys(sel).length && Object.entries(sel).every(([k, v]) => labels[k] === v);
-  async function routesForWorkload(w, obj) {
-    const tplLabels = (obj.spec.template && obj.spec.template.metadata && obj.spec.template.metadata.labels) || obj.metadata.labels || {};
-    const svcs = (await api('GET', collPath(BY_KIND.Service, w.ns))).items.filter((s) => labelsMatch(s.spec.selector, tplLabels));
-    const names = new Set(svcs.map((s) => s.metadata.name));
-    let routes = [];
-    try { routes = (await api('GET', collPath(BY_KIND.Route, w.ns))).items; } catch (e) { return { svcs, routes: null }; }
-    routes = routes.filter((r) => [r.spec.to, ...(r.spec.alternateBackends || [])].some((b) => b && b.kind === 'Service' && names.has(b.name)));
-    return { svcs, routes };
-  }
-  function routeUrl(r) {
-    const ing = (r.status && r.status.ingress || [])[0];
-    const host = (ing && ing.host) || r.spec.host;
-    return host ? `${r.spec.tls ? 'https' : 'http'}://${host}${r.spec.path || ''}` : null;
-  }
-  const routeAdmitted = (r) => ((r.status && r.status.ingress) || []).some((i) => (i.conditions || []).some((c) => c.type === 'Admitted' && c.status === 'True'));
 
   let topoKey = '';
   function decorateTopology() {
@@ -672,7 +657,7 @@
     if (topoKey && topoKey !== key) { const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.parentNode.classList.remove('qol-has-cmed'); ed.remove(); } }
     topoKey = key;
     const card = el('section', { class: 'qol-topo', 'aria-label': 'QOL quick view', 'data-qol': 'topo-card', dataset: { key } },
-      el('div', { class: 'qol-muted' }, 'Loading routes…'));
+      el('div', { class: 'qol-muted' }, 'Loading…'));
     const anchor = pane.querySelector('.resource-overview__heading, .overview__sidebar-pane-head');
     if (anchor) anchor.after(card); else pane.prepend(card);
     renderTopoCard(card, sel).catch((e) => { card.textContent = `QOL: ${e.message}`; });
@@ -682,7 +667,7 @@
     if (sel.model.kind === 'Pod') w = await workloadOfPod(await getPod(sel.ns, sel.name, 0));
     else w = { kind: sel.model.kind, name: sel.name, ns: sel.ns, model: sel.model };
     const obj = w.bare ? await getPod(w.ns, w.name, 0) : await api('GET', objPath(w.model, w.ns, w.name));
-    const [{ routes }, replicas] = await Promise.all([routesForWorkload(w, w.bare ? { spec: {}, metadata: obj.metadata } : obj), workloadReplicas(w)]);
+    const replicas = await workloadReplicas(w);
     w.replicas = replicas; w.pods = [];
     if (!card.isConnected) return;
     const refresh = () => { topoKey = ''; schedule(); };
@@ -690,36 +675,57 @@
     const tplSpec = w.bare ? obj.spec : obj.spec.template && obj.spec.template.spec;
     const cms = tplSpec ? configMapsOfPod({ spec: tplSpec }) : [];
 
-    // Routes: just the clickable address (lock = TLS); details live in the tooltip
-    const routeList = el('ul', { class: 'qol-topo__routes', 'data-qol': 'topo-routes' });
-    if (routes === null) routeList.append(el('li', { class: 'qol-muted' }, 'Routes API not available'));
-    else if (!routes.length) routeList.append(el('li', { class: 'qol-muted' }, 'No routes'));
-    for (const r of routes || []) {
-      const url = routeUrl(r);
-      const tip = `${url || '(no host)'}\nRoute ${r.metadata.name} → ${r.spec.to.name}${r.spec.port && r.spec.port.targetPort ? ':' + r.spec.port.targetPort : ''}${r.spec.tls ? ` · TLS ${r.spec.tls.termination}` : ' · plain HTTP'}`;
-      routeList.append(el('li', { class: 'qol-topo__route', 'data-qol': 'topo-route' },
-        r.spec.tls ? el('span', { class: 'qol-topo__lock', title: `TLS ${r.spec.tls.termination}` }, ico('lock')) : null,
-        el('a', { class: 'qol-topo__url', href: url || '#', target: '_blank', rel: 'noopener noreferrer', title: tip }, url ? url.replace(/^https?:\/\//, '') : '(no host)'),
-        routeAdmitted(r) ? null : el('span', { class: 'qol-badge qol-badge--warn', title: 'The router has not admitted this route yet' }, 'not admitted')));
-    }
-    const btn = (icon, label, title, onClick, extra = {}) => el('button', { class: 'qol-btn qol-btn--sm', type: 'button', title, onclick: onClick, ...extra }, ico(icon), label);
     const scalable = !!(w.model && w.model.scalable);
+    const saved = pausedReplicas(obj);
+    const kb = (k) => (S.vimKeys !== false && k ? el('kbd', { class: 'qol-act__key' }, k) : null);
+    // one action tile: icon, label, key hint
+    const act = (icon, label, title, onClick, { tid, key, tone, disabled } = {}) => el('button', {
+      class: `qol-act${tone ? ` qol-act--${tone}` : ''}`, type: 'button', title, onclick: onClick, disabled: !!disabled, 'data-qol': tid,
+    }, ico(icon), el('span', { class: 'qol-act__label' }, label), kb(key));
+    // pod count: − [n] +, Enter applies a typed number (big jumps need a second Enter)
+    const wkey = `${w.ns}/${w.kind}/${w.name}`;
+    const cntInput = el('input', { class: 'qol-step__input', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false',
+      value: String(replicas ?? 0), 'aria-label': `Pods for ${w.name}`, title: 'Type a number, Enter to scale', disabled: !scalable, 'data-qol': 'topo-count' });
+    const stepHint = el('span', { class: 'qol-step__hint', 'aria-live': 'polite', 'data-qol': 'topo-count-hint' }, S.vimKeys !== false ? 'K / J · E to type' : '');
+    let armed = NaN;
+    const applyTyped = async () => {
+      const n = parseCount(cntInput.value), cur = replicas ?? 0;
+      if (!Number.isInteger(n)) { cntInput.classList.add('is-bad'); stepHint.textContent = 'Whole number, 0 or more'; return; }
+      if (n === cur) return cntInput.blur();
+      if (n > 50 && n > cur * 5 && armed !== n) { armed = n; cntInput.classList.add('is-warn'); stepHint.textContent = `${cur} → ${n}: Enter again`; return; }
+      try { toast(await scaleWorkload(w, n), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
+      refresh();
+    };
+    cntInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); applyTyped(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cntInput.value = String(replicas ?? 0); cntInput.blur(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault(); const n = parseCount(cntInput.value);
+        cntInput.value = String(Math.max(0, (Number.isInteger(n) ? n : 0) + (e.key === 'ArrowUp' ? 1 : -1))); cntInput.dispatchEvent(new Event('input'));
+      }
+    });
+    cntInput.addEventListener('input', () => { cntInput.classList.remove('is-bad', 'is-warn'); armed = NaN; stepHint.textContent = 'Enter to scale · Esc to cancel'; });
+    const stepBtn = (d) => el('button', { class: 'qol-step__btn', type: 'button', disabled: !scalable, 'aria-label': d > 0 ? 'One pod more' : 'One pod fewer',
+      title: d > 0 ? 'One pod more (K)' : 'One pod fewer (J)', 'data-qol': d > 0 ? 'topo-inc' : 'topo-dec', onclick: () => bumpWorkload(w, d) }, ico(d > 0 ? 'plus' : 'minus'));
+    const stepper = el('div', { class: 'qol-step', 'data-wkey': wkey, 'data-cur': String(replicas ?? 0) },
+      el('span', { class: 'qol-step__lbl' }, 'Pods'), stepBtn(-1), cntInput, stepBtn(1), stepHint);
+    const cmBtns = cms.map((cm, i) => el('button', { class: 'qol-act qol-act--cm', type: 'button', title: `Edit ConfigMap ${cm.name}\n${cm.how.join(', ')}`, 'data-qol': 'topo-cm',
+      onclick: () => openCmEditor(w.ns, cm.name, w.name) }, ico('configmap'), el('span', { class: 'qol-act__label' }, cm.name), kb(i === 0 ? 'C' : '')));
     for (const old of card.querySelectorAll('.qol-term')) old.__dispose && old.__dispose();
     card.textContent = '';
     card.append(...[ // (native append would print a null as text)
-      el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Routes')),
-      routeList,
       el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Actions'),
-        el('span', { class: 'qol-muted', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, pausedReplicas(obj) != null ? `off · ${pausedReplicas(obj)} saved` : replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : '')),
+        el('span', { class: 'qol-muted', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, saved != null ? `off · ${saved} saved` : replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : '')),
+      scalable ? stepper : null,
       el('div', { class: 'qol-topo__actions' },
-        btn('restart', 'Restart rollout', 'Rolling restart', () => doRestart(ctx), { 'data-qol': 'topo-restart' }),
-        btn('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { 'data-qol': 'topo-logs' }),
-        pausedReplicas(obj) != null
-          ? btn('power', `Turn on (${pausedReplicas(obj)})`, `Back to ${pausedReplicas(obj)} pods (T)`, () => doToggle(w, null, refresh), { class: 'qol-btn qol-btn--sm qol-btn--primary', 'data-qol': 'topo-toggle' })
-          : btn('power', 'Turn off', scalable ? 'Scale to 0 and remember the count, toggle again to restore it (T)' : 'Not scalable', () => doToggle(w, null, refresh), { class: 'qol-btn qol-btn--sm qol-btn--danger', disabled: !scalable || !replicas, 'data-qol': 'topo-toggle' })),
-      cms.length ? el('div', { class: 'qol-topo__cms' }, el('span', { class: 'qol-muted' }, 'ConfigMaps:'),
-        cms.map((cm) => el('a', { class: 'qol-chip', href: BASE + `k8s/ns/${w.ns}/configmaps/${cm.name}`, title: cm.how.join(', '), 'data-qol': 'topo-cm',
-          onclick: (e) => { e.preventDefault(); openCmEditor(w.ns, cm.name, w.name); } }, cm.name))) : null,
+        act('restart', 'Restart', 'Rolling restart of this workload', () => doRestart(ctx), { tid: 'topo-restart', key: 'R' }),
+        saved != null
+          ? act('power', `Turn on (${saved})`, `Back to ${saved} pods`, () => doToggle(w, null, refresh), { tid: 'topo-toggle', key: 'T', tone: 'on' })
+          : act('power', 'Turn off', scalable ? 'Scale to 0 and remember the count; toggle again to restore it' : 'Not scalable', () => doToggle(w, null, refresh), { tid: 'topo-toggle', key: 'T', tone: 'danger', disabled: !scalable || !replicas }),
+        act('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { tid: 'topo-logs' }),
+        act('copy', 'Copy name', `Copy "${w.name}"`, () => copyText(w.name), { tid: 'topo-copy' })),
+      cmBtns.length ? el('div', { class: 'qol-topo__sub' }, cmBtns.length > 1 ? `ConfigMaps (${cmBtns.length})` : 'ConfigMap') : null,
+      cmBtns.length ? el('div', { class: 'qol-topo__actions qol-topo__actions--cms' }, cmBtns) : null,
       el('div', { class: 'qol-topo__head qol-topo__head--logs' }, el('h2', { class: 'qol-topo__title' }, 'Logs'),
         el('button', { class: 'qol-btn qol-btn--sm qol-btn--ghost', type: 'button', title: 'Open a large log view with every pod', 'data-qol': 'term-expand',
           onclick: (e) => { const t = e.currentTarget.closest('.qol-topo').querySelector('.qol-term'); logModal(w, t && t.__pod && t.__pod()); } }, ico('expand'), 'Expand')),
@@ -1365,8 +1371,8 @@
     scroller.append(row);
   }
 
-  // Quick-action ring: clicking a node (= selecting it) fans out round buttons above it:
-  // restart rollout, open ConfigMap, copy name. Esc or clicking elsewhere closes it.
+  const selectedNodeId = () => new URLSearchParams(location.search).get('selectId') || '';
+  // workload behind a topology node
   function nodeWorkload(nodeG) {
     const m = topoModel(nodeG);
     const data = m && typeof m.getData === 'function' ? m.getData() : null;
@@ -1379,37 +1385,11 @@
     const r = route();
     return named && kind && r.ns ? { obj: null, kind, name: named.getAttribute('data-test-id'), ns: r.ns } : null;
   }
-  const RING_R = 16;
-  let ringDismissed = '';
-  function ringButton({ icon, label, onAct, testId, disabled, angle, dist, cx, cy }) {
-    const t = (angle * Math.PI) / 180;
-    const x = cx + dist * Math.cos(t), y = cy + dist * Math.sin(t);
-    const b = svgEl('g', { class: 'qol-ring__btn', role: 'button', tabindex: disabled ? '-1' : '0', 'aria-label': label, 'aria-disabled': disabled ? 'true' : null,
-      'data-qol': testId, transform: `translate(${x.toFixed(1)}, ${y.toFixed(1)})` });
-    const inner = svgEl('g', { class: 'qol-ring__inner' },
-      svgEl('circle', { class: 'qol-ring__bg', r: RING_R }),
-      svgEl('svg', { x: -9, y: -9, width: 18, height: 18, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svgEl('path', { d: ICONS[icon], fill: 'currentColor', 'fill-rule': 'evenodd' })));
-    // caption above the button, shown on hover / keyboard focus
-    const cap = svgEl('g', { class: 'qol-ring__cap', 'aria-hidden': 'true' }, svgEl('rect', { class: 'qol-ring__cap-bg', height: 20, rx: 4, y: -RING_R - 26 }),
-      svgEl('text', { class: 'qol-ring__cap-text', y: -RING_R - 16, dy: '0.35em', 'text-anchor': 'middle' }, label));
-    inner.append(cap);
-    b.append(inner);
-    const act = (e) => { e.preventDefault(); e.stopPropagation(); if (!disabled) onAct(b); };
-    b.addEventListener('click', act);
-    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') act(e); });
-    return b;
-  }
-  function sizeRingCaptions(ring) {
-    for (const cap of ring.querySelectorAll('.qol-ring__cap')) {
-      const t = cap.querySelector('text'), w = t.getComputedTextLength() + 14;
-      const r = cap.querySelector('rect'); r.setAttribute('width', w.toFixed(1)); r.setAttribute('x', (-w / 2).toFixed(1));
-    }
-  }
   // small HTML popover (used when a workload mounts several ConfigMaps)
   function popover(anchor, items) {
     closePopover();
     const box = anchor.getBoundingClientRect();
-    const pop = el('div', { class: 'qol-pop', role: 'menu', 'data-qol': 'ring-pop' }, items.map(([text, title, onClick]) =>
+    const pop = el('div', { class: 'qol-pop', role: 'menu', 'data-qol': 'cm-pick' }, items.map(([text, title, onClick]) =>
       el('button', { class: 'qol-pop__item', type: 'button', role: 'menuitem', title, onclick: () => { closePopover(); onClick(); } }, text)));
     document.body.append(pop);
     const pw = pop.offsetWidth;
@@ -1420,149 +1400,11 @@
     document.addEventListener('keydown', off, true); // keys at once; the opening click must not count as "outside"
     setTimeout(() => document.addEventListener('pointerdown', off, true));
   }
-  // Scale in one go: number field next to the ring button, Enter applies (no confirm).
   // A replica count typed by hand: digits only (no "", "abc", "1.5", "-1", "1e3").
   const parseCount = (v) => (/^\s*\d{1,6}\s*$/.test(String(v)) ? parseInt(v, 10) : NaN);
-  function scalePopover(anchor, w, current) {
-    closePopover();
-    const box = anchor.getBoundingClientRect();
-    const input = el('input', { class: 'qol-pop__num', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', value: String(current ?? 1), 'aria-label': `Pods for ${w.name}`, 'data-qol': 'ring-scale-input' });
-    const hint = el('div', { class: 'qol-pop__hint', 'aria-live': 'polite', 'data-qol': 'ring-scale-hint' });
-    let armed = NaN; // a big jump needs a second Enter (inline, no dialog)
-    const bad = (msg) => { input.classList.add('is-bad'); hint.textContent = msg; input.focus(); };
-    const apply = async () => {
-      const n = parseCount(input.value);
-      if (!Number.isInteger(n)) return bad('Whole number of pods, 0 or more');
-      const cur = Number.isInteger(current) ? current : 0;
-      if (n > 50 && n > cur * 5 && armed !== n) { armed = n; input.classList.add('is-warn'); hint.textContent = `${cur} → ${n} pods. Enter again to scale.`; return; }
-      closePopover();
-      try { toast(await scaleWorkload(w, n), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
-      topoKey = ''; schedule();
-    };
-    const pop = el('div', { class: 'qol-pop qol-pop--scale', role: 'dialog', 'aria-label': `Scale ${w.name}`, 'data-qol': 'ring-scale-pop' },
-      el('div', { class: 'qol-pop__row' },
-        el('label', { class: 'qol-pop__lbl' }, 'Pods', input),
-        el('button', { class: 'qol-btn qol-btn--primary qol-btn--sm', type: 'button', onclick: apply, 'data-qol': 'ring-scale-apply' }, '↵ Enter')),
-      hint);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
-    input.addEventListener('input', () => { input.classList.remove('is-bad', 'is-warn'); hint.textContent = ''; armed = NaN; });
-    // ↑/↓ step the count like a number field
-    input.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-      e.preventDefault(); const n = parseCount(input.value);
-      input.value = String(Math.max(0, (Number.isInteger(n) ? n : 0) + (e.key === 'ArrowUp' ? 1 : -1))); input.dispatchEvent(new Event('input'));
-    });
-    document.body.append(pop);
-    const pw = pop.offsetWidth, ph = pop.offsetHeight;
-    Object.assign(pop.style, { left: `${Math.max(8, Math.min(innerWidth - pw - 8, box.left + box.width / 2 - pw / 2))}px`, top: `${Math.max(8, box.top - ph - 8)}px` });
-    input.focus(); input.select();
-    const off = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !pop.contains(e.target)) { if (e.type === 'keydown') e.stopPropagation(); closePopover(); } };
-    pop.__off = off;
-    document.addEventListener('keydown', off, true); // keys at once; the opening click must not count as "outside"
-    setTimeout(() => document.addEventListener('pointerdown', off, true));
-  }
   function closePopover() {
     const p = document.querySelector('.qol-pop'); if (!p) return;
     document.removeEventListener('pointerdown', p.__off, true); document.removeEventListener('keydown', p.__off, true); p.remove();
-  }
-  function buildRing(nodeG, info) {
-    const bg = nodeG.querySelector('.pf-topology__node__background');
-    const { cx, cy, r } = bg ? bodyGeom(bg) : { cx: 52, cy: 52, r: 51 };
-    const w = { kind: info.kind, name: info.name, ns: info.ns, model: BY_KIND[info.kind] };
-    const tpl = info.obj && info.obj.spec && info.obj.spec.template && info.obj.spec.template.spec;
-    const cms = tpl ? configMapsOfPod({ spec: tpl }) : [];
-    const openCm = (name) => openCmEditor(w.ns, name, w.name);
-    const replicas = info.obj && info.obj.spec ? info.obj.spec.replicas : null;
-    // decorators straddle the rim (up to ~r+20 out), so stay outside them at any angle;
-    // hexagon/square corners reach further than the circle
-    const outer = podShape() === 'hexagon' ? r / Math.cos(Math.PI / 6) : podShape() === 'square' ? r * 1.2 : r;
-    let reach = Math.max(outer, r + 22);
-    if (bg) { // measure the decorators actually drawn on this node
-      const br = bg.getBoundingClientRect(), k = br.width / (2 * r) || 1, mx = br.left + br.width / 2, my = br.top + br.height / 2;
-      for (const dc of nodeG.querySelectorAll('.pf-topology__node__decorator__bg')) {
-        const q = dc.getBoundingClientRect(); if (!q.width) continue;
-        reach = Math.max(reach, (Math.hypot(q.left + q.width / 2 - mx, q.top + q.height / 2 - my) + q.width / 2) / k);
-      }
-    }
-    const dist = reach + RING_R + 6;
-    const ring = svgEl('g', { class: 'qol-ring', 'data-qol': 'ring', 'data-name': info.name, role: 'toolbar', 'aria-label': `Quick actions for ${info.name}` });
-    const saved = pausedReplicas(info.obj), scalable = !!(w.model && w.model.scalable);
-    const k = S.vimKeys !== false ? (key) => ` (${key})` : () => '';
-    ring.append(
-      ringButton({ icon: 'restart', label: `Restart rollout${k('R')}`, testId: 'ring-restart', angle: -168, dist, cx, cy,
-        onAct: () => doRestart({ t: { mode: 'topology', pods: [] }, pods: [], workloads: [w], refresh: () => { topoKey = ''; schedule(); } }) }),
-      ringButton({ icon: 'scale', label: `Scale…${k('E')}`, testId: 'ring-scale', angle: -129, dist, cx, cy, disabled: !scalable,
-        onAct: (b) => scalePopover(b, w, replicas) }),
-      ringButton({ icon: 'power', label: `${saved != null ? `Turn on (${saved} pods)` : 'Turn off'}${k('T')}`, testId: 'ring-toggle', angle: -90, dist, cx, cy, disabled: !scalable || (saved == null && !replicas),
-        onAct: () => doToggle(w, null) }),
-      ringButton({ icon: 'configmap', label: `${cms.length > 1 ? `ConfigMaps (${cms.length})` : cms.length ? `ConfigMap ${cms[0].name}` : 'No ConfigMaps'}${cms.length ? k('C') : ''}`, testId: 'ring-cm', angle: -51, dist, cx, cy, disabled: !cms.length,
-        onAct: (b) => (cms.length === 1 ? openCm(cms[0].name) : popover(b, cms.map((cm) => [cm.name, cm.how.join(', '), () => openCm(cm.name)]))) }),
-      ringButton({ icon: 'copy', label: 'Copy name', testId: 'ring-copy', angle: -12, dist, cx, cy, onAct: () => copyText(w.name) }));
-    for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'dblclick', 'contextmenu', 'click']) ring.addEventListener(ev, (e) => e.stopPropagation());
-    return ring;
-  }
-  const selectedNodeId = () => new URLSearchParams(location.search).get('selectId') || '';
-  // The ring lives at the end of the graph group (above every node and label) and copies
-  // its node's transform, so neighbours can't cover it and it follows drags and zoom.
-  function placeRing(ring) {
-    const g = realNodes().find((x) => x.getAttribute('data-id') === ring.dataset.node);
-    const host = ring.parentNode;
-    if (!g || !host) return false;
-    const a = host.getCTM(), b = g.getCTM();
-    if (!a || !b) return false;
-    const m = a.inverse().multiply(b);
-    const want = `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].map((v) => +v.toFixed(3)).join(' ')})`;
-    if (ring.getAttribute('transform') !== want) ring.setAttribute('transform', want);
-    return true;
-  }
-  // If part of the ring is off the visible graph (or under the side panel), pan the graph
-  // just enough to show it. Re-checked whenever the side panel's edge moves (it slides in
-  // after the selection), never on later user pans.
-  function fitRing(ring, g) {
-    const pane = document.querySelector('[data-test="topology-sidepane"]');
-    const svg = ring.ownerSVGElement; const m = topoModel(g);
-    if (!pane || !svg || !m) return;
-    const vr = svg.getBoundingClientRect(), pr = pane.getBoundingClientRect(), rb = ring.getBoundingClientRect();
-    if (!pr.width || !rb.width) return;
-    const sig = `${Math.round(pr.left)}|${Math.round(vr.right)}`;
-    if (ring.__fitSig === sig) return;
-    ring.__fitSig = sig;
-    const PAD = 12;
-    const left = vr.left + PAD, top = vr.top + PAD, bottom = vr.bottom - PAD;
-    const right = (pr.left > vr.left + 100 && pr.left < vr.right ? pr.left : vr.right) - PAD;
-    let dx = 0, dy = 0;
-    if (rb.right > right) dx = right - rb.right; else if (rb.left < left) dx = left - rb.left;
-    if (rb.top < top) dy = top - rb.top; else if (rb.bottom > bottom) dy = bottom - rb.bottom;
-    if (!dx && !dy) return;
-    const graph = m.getGraph(); const pos = graph.getPosition();
-    graph.setPosition(new pos.constructor(pos.x + dx, pos.y + dy));
-  }
-  function decorateRing() {
-    const id = /\/topology\//.test(location.pathname) && S.radialMenu !== false && !topoDragging ? selectedNodeId() : '';
-    if (id !== ringDismissed) ringDismissed = ''; // a new selection re-opens the ring
-    let keep = null;
-    if (id && id !== ringDismissed) {
-      const g = realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
-      const host = g && (g.closest('g[data-kind="graph"]') || g.parentNode.parentNode);
-      if (g && host) {
-        keep = host.querySelector(`:scope > .qol-ring[data-node="${CSS.escape(id)}"]`);
-        const cur = nodeWorkload(g), o = cur && cur.obj;
-        const sig = `${podShape()}|${pausedReplicas(o) ?? ''}|${o && o.spec ? o.spec.replicas : ''}|${S.vimKeys !== false}`;
-        if (keep && keep.dataset.shape !== sig) { keep.remove(); keep = null; }
-        if (!keep) {
-          const info = nodeWorkload(g);
-          if (info) {
-            keep = buildRing(g, info); keep.dataset.shape = sig; keep.dataset.node = id;
-            host.append(keep); sizeRingCaptions(keep);
-            const ring = keep; // the side panel slides in after selecting: check again once it has
-            for (const ms of [350, 800]) setTimeout(() => { if (ring.isConnected) { placeRing(ring); fitRing(ring, g); } }, ms);
-          }
-        } else if (host.lastElementChild !== keep) host.append(keep); // stay on top
-        if (keep) { placeRing(keep); fitRing(keep, g); }
-      }
-    }
-    for (const r of document.querySelectorAll('.qol-ring')) if (r !== keep) r.remove();
-    if (!keep) closePopover();
   }
   // ─────────────── multi-select in topology (Ctrl/⌘ + click) ───────────────
   // Ctrl+click a node adds/removes it; Ctrl+click an application group adds all its
@@ -1621,7 +1463,7 @@
   document.addEventListener('click', onMselPointer, true);
   function onMselPointer(e) {
     if (!/\/topology\//.test(location.pathname) || e.button !== 0) return;
-    const t = e.target; if (!t || !t.closest || !t.closest('g[data-kind="graph"]') || t.closest('.qol-ring')) return;
+    const t = e.target; if (!t || !t.closest || !t.closest('g[data-kind="graph"]')) return;
     const multi = e.ctrlKey || e.metaKey;
     if (!multi) { // a plain click on the graph ends a multi-selection
       if (e.type === 'pointerdown' && msel.size) clearMsel();
@@ -1700,6 +1542,36 @@
       topoKey = ''; schedule(); renderMselBar();
     }, 450);
   }
+  // K / J and the panel's − / + on one workload: presses within 450 ms add up to one scale call;
+  // the panel's number shows the pending total straight away.
+  const bumpQ = new Map();
+  function bumpWorkload(w, d) {
+    if (!(w.model && w.model.scalable)) return toast(`${w.kind} ${w.name} can't be scaled`, 'info', 2500);
+    const key = `${w.ns}/${w.kind}/${w.name}`;
+    let q = bumpQ.get(key);
+    if (!q) bumpQ.set(key, q = { pending: 0, timer: 0 });
+    q.pending += d;
+    const step = document.querySelector(`.qol-step[data-wkey="${CSS.escape(key)}"]`);
+    if (step) {
+      const inp = step.querySelector('.qol-step__input'), cur = parseInt(step.dataset.cur, 10) || 0;
+      inp.value = String(Math.max(0, cur + q.pending)); inp.classList.add('is-pending');
+    }
+    clearTimeout(q.timer);
+    q.timer = setTimeout(async () => {
+      bumpQ.delete(key);
+      const go = async (cur, n) => {
+        try { await scaleWorkload(w, n); toast(`${w.name}: ${cur} → ${n} pod${n === 1 ? '' : 's'}`, 'success', 2000); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
+        topoKey = ''; schedule(); refreshSoon();
+      };
+      let cur;
+      try { cur = await workloadReplicas(w) ?? 0; } catch (e) { return toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
+      const n = Math.max(0, cur + q.pending);
+      if (n === cur) { topoKey = ''; schedule(); return; }
+      // stepping down to nothing is easy to do by accident: ask (Turn off is the deliberate way)
+      if (n === 0) { topoKey = ''; schedule(); return confirmBar(`Scale ${w.name} to 0 pods? (T turns it off and remembers ${cur})`, () => go(cur, 0)); }
+      go(cur, n);
+    }, 450);
+  }
   async function mselSetAll(n) {
     const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
     const cur = list.map((x) => (x.info.obj && x.info.obj.spec && x.info.obj.spec.replicas) || 0);
@@ -1731,8 +1603,8 @@
   }
   function mselKey(e, k) { // called by the shortcut handler while a multi-selection exists
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMsel(); return true; }
-    if (e.key === 'ArrowUp' || k === '+' || k === '=') { e.preventDefault(); e.stopPropagation(); mselBump(1); return true; }
-    if (e.key === 'ArrowDown' || k === '-' || k === '_') { e.preventDefault(); e.stopPropagation(); mselBump(-1); return true; }
+    if (e.key === 'ArrowUp' || k === 'k' || k === '+' || k === '=') { e.preventDefault(); e.stopPropagation(); mselBump(1); return true; }
+    if (e.key === 'ArrowDown' || k === 'j' || k === '-' || k === '_') { e.preventDefault(); e.stopPropagation(); mselBump(-1); return true; }
     if (k === 't') { e.preventDefault(); e.stopPropagation(); mselToggle(); return true; }
     if (k === 'e') { e.preventDefault(); e.stopPropagation(); const i = document.querySelector('.qol-mbar__set'); if (i) i.focus(); return true; }
     if (k === 'r') {
@@ -1851,7 +1723,9 @@
       const inp = document.querySelector(TOPO_INPUT_SEL); if (!inp) return;
       e.preventDefault(); e.stopPropagation(); inp.focus(); inp.select(); return;
     }
-    if (!['r', 'e', 'c', 't'].includes(k)) return;
+    if (k === 'h' || k === 'l') { e.preventDefault(); e.stopPropagation(); return navNodes(k === 'l' ? 1 : -1); }
+    if (k === 'Escape' && topoSearch.held) { e.preventDefault(); e.stopPropagation(); const inp = document.querySelector(TOPO_INPUT_SEL); if (inp) clearTopoInput(inp); return; }
+    if (!['r', 'e', 'c', 't', 'k', 'j'].includes(k)) return;
     e.preventDefault(); e.stopPropagation();
     const sel = selectedWorkload();
     if (!sel) return toast('Select a workload first (click its node)', 'info', 2500);
@@ -1861,41 +1735,55 @@
         try { toast(await restartWorkload(w, []), 'success'); } catch (err) { toast(`Restart ${w.kind} ${w.name} failed: ${err.message}`, 'error'); }
         topoKey = ''; schedule();
       });
-    } else if (k === 'e') editCountInPlace(sel);
+    } else if (k === 'k' || k === 'j') bumpWorkload(w, k === 'k' ? 1 : -1);
+    else if (k === 'e') editCountInPlace(sel);
     else if (k === 't') doToggle(w, null);
     else if (k === 'c') {
       const tpl = info.obj && info.obj.spec && info.obj.spec.template && info.obj.spec.template.spec;
       const cms = tpl ? configMapsOfPod({ spec: tpl }) : [];
       if (!cms.length) return toast(`${w.name} uses no ConfigMaps`, 'info', 2500);
       if (cms.length === 1) return openCmEditor(w.ns, cms[0].name, w.name);
-      const anchor = document.querySelector('[data-qol=ring-cm]');
+      const anchor = document.querySelector('[data-qol=topo-cm]') || document.querySelector('[data-qol=topo-workload]');
       if (anchor) popover(anchor, cms.map((cm) => [cm.name, cm.how.join(', '), () => openCmEditor(w.ns, cm.name, w.name)]));
       else openCmEditor(w.ns, cms[0].name, w.name);
     }
   }, true);
+  // The side panel slides in over the right part of the graph: when the selected node ends
+  // up under it (or off the edge), pan the graph just enough to show it.
+  let revealedId = '';
+  function revealSelected(id) {
+    if (!id) { revealedId = ''; return; }
+    if (id === revealedId || !document.querySelector('[data-test="topology-sidepane"]')) return;
+    revealedId = id;
+    for (const ms of [0, 450, 900]) setTimeout(() => { if (selectedNodeId() === id) revealNode(id); }, ms);
+  }
+  function revealNode(id) {
+    const g = realNodes().find((x) => x.getAttribute('data-id') === id);
+    const m = g && topoModel(g); if (!m || topoDragging) return;
+    const vr = g.ownerSVGElement.getBoundingClientRect(), pane = document.querySelector('[data-test="topology-sidepane"]');
+    const right = pane ? Math.min(vr.right, pane.getBoundingClientRect().left) : vr.right;
+    const nb = g.getBoundingClientRect(), PAD = 24;
+    let dx = 0, dy = 0;
+    if (nb.right > right - PAD) dx = right - PAD - nb.right;
+    if (nb.left + dx < vr.left + PAD) dx = vr.left + PAD - nb.left;
+    if (nb.bottom > vr.bottom - PAD) dy = vr.bottom - PAD - nb.bottom;
+    if (nb.top + dy < vr.top + PAD) dy = vr.top + PAD - nb.top;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    const graph = m.getGraph(), from = graph.getPosition(), P = from.constructor, fx = from.x, fy = from.y;
+    cancelAnimationFrame(centerAnim);
+    if (reduceMotion()) return graph.setPosition(new P(fx + dx, fy + dy));
+    const t0 = performance.now(), ease = (x) => 1 - Math.pow(1 - x, 3);
+    const step = (now) => { const k = ease(Math.min(1, (now - t0) / 200)); graph.setPosition(new P(fx + dx * k, fy + dy * k)); if (k < 1) centerAnim = requestAnimationFrame(step); };
+    centerAnim = requestAnimationFrame(step);
+  }
   // a different selection (or leaving topology) closes the count editor / confirm bar
   setInterval(() => {
     const id = /\/topology\//.test(location.pathname) ? selectedNodeId() : '';
+    revealSelected(id);
     const ed = document.querySelector('.qol-cedit'), bar = document.querySelector('.qol-confirm');
     if (ed && ed.dataset.node !== id) closeCountEdit();
     if (bar && bar.dataset.node !== id) closeConfirmBar();
   }, 400);
-
-  // Keyboard: right after a node is selected, Tab goes to the ring's first button (the ring
-  // sits at the end of the SVG, so the browser would otherwise reach it last).
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey) return;
-    const ring = document.querySelector('.qol-ring'); if (!ring) return;
-    const a = document.activeElement;
-    const outside = !a || a === document.body || a.closest('[data-test="topology"], .pf-topology-visualization-surface, g[data-kind]');
-    if (!outside || ring.contains(a)) return;
-    const first = ring.querySelector('[role=button]:not([aria-disabled=true])'); if (!first) return;
-    e.preventDefault(); first.focus();
-  }, true);
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !document.querySelector('.qol-ring') || document.querySelector('.qol-pop, .qol-modal-back')) return;
-    ringDismissed = selectedNodeId(); decorateRing();
-  });
 
   // Topology "Find by name": jump to the match instead of just outlining it. Matches
   // workload names *and* pod names (a pod focuses its workload's node). With several
@@ -2050,7 +1938,7 @@
   document.addEventListener('input', (e) => {
     if (!searchOn() || !isTopoInput(e.target)) return;
     const q = e.target.value.trim();
-    topoSearch.active = true;
+    topoSearch.active = true; if (!q) topoSearch.held = false;
     clearTimeout(topoSearch.timer);
     topoSearch.timer = setTimeout(() => runTopoSearch(q), q ? 90 : 0);
     loadOwners(route().ns);
@@ -2070,7 +1958,7 @@
     setTimeout(() => {
       const a = document.activeElement;
       const still = isTopoInput(a) || !!(a && a.closest && a.closest('.qol-topo-search'));
-      if (!still && topoSearch.active) { topoSearch.active = false; paintTopoMatches(); }
+      if (!still && topoSearch.active && !topoSearch.held) { topoSearch.active = false; paintTopoMatches(); }
     }, 0);
   }, true);
   document.addEventListener('keydown', (e) => {
@@ -2083,7 +1971,8 @@
       // apply a pending (debounced) query first so Enter never opens a stale match
       const q = input.value.trim(); if (q !== topoSearch.q) runTopoSearch(q);
       if (!topoSearch.entries.length) return;
-      topoSelect(); clearTopoInput(input); input.blur(); return;
+      // select it and leave the field, but keep the query: H / L then step through the matches, Esc clears
+      topoSelect(); topoSearch.held = true; input.blur(); paintTopoMatches(); return;
     }
     if (!topoSearch.entries.length) return;
     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && caretAtEnd(input)) { e.preventDefault(); topoGo(e.key === 'ArrowRight' ? 1 : -1); }
@@ -2116,7 +2005,29 @@
     // React owns the field: use the native setter so its onChange sees the change
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    topoSearch.held = false;
     runTopoSearch('');
+  }
+  // H / L: with a search set, previous / next match; otherwise the node to the left / right
+  // (by position on screen, wrapping round so you can walk every workload).
+  function navNodes(d) {
+    if (topoSearch.held && topoSearch.q && topoSearch.entries.length) {
+      // several matches can be pods of one node: skip ahead to the next *different* node
+      const E = topoSearch.entries, n = E.length, from = (E[topoSearch.idx] || {}).id;
+      let k = 1; while (k < n && E[((topoSearch.idx + d * k) % n + n) % n].id === from) k++;
+      topoSearch.active = true; topoGo(k < n ? d * k : d); topoSelect(); return;
+    }
+    const seen = new Set();
+    const nodes = realNodes().filter((g) => g.getAttribute('data-type') === 'workload' && !seen.has(g.getAttribute('data-id')) && seen.add(g.getAttribute('data-id')))
+      .map((g) => { const r = (g.querySelector('.pf-topology__node__background') || g).getBoundingClientRect(); return { g, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })
+      .sort((a, b) => a.x - b.x || a.y - b.y);
+    if (!nodes.length) return;
+    const cur = selectedNodeId();
+    const i = nodes.findIndex((n) => n.g.getAttribute('data-id') === cur);
+    const next = nodes[i < 0 ? (d > 0 ? 0 : nodes.length - 1) : ((i + d) % nodes.length + nodes.length) % nodes.length];
+    const m = topoModel(next.g); if (!m) return;
+    m.getController().fireEvent('selection', [next.g.getAttribute('data-id')]);
+    if (!m.getGraph().isNodeInView(m, { padding: 40 })) centerOnNode(next.g);
   }
 
   // If a node's label still overlaps another node's label (or body), move the node
@@ -2641,7 +2552,6 @@
       applyGroupColors();
       if (msel.size || document.querySelector('.qol-mbar')) { if (!/\/topology\//.test(location.pathname)) msel.clear(); applyMultiSel(); renderMselBar(); }
       decorateGroupCard();
-      decorateRing();
       separateTopologyNodes();
       decorateTopoSearch();
       renderHotbar();
@@ -2660,15 +2570,13 @@
     return false;
   };
   const mo = new MutationObserver((muts) => {
-    const ring = document.querySelector('.qol-ring');
-    if (ring) { placeRing(ring); mo.takeRecords(); }
     if (document.documentElement.classList.contains('qol-topology') && muts.some(topoTouched)) {
-      try { fixTopologyLabels(); applyNodeShapes(); applyOffNodes(); applyPodCounts(); applyGroupColors(); if (msel.size) { applyMultiSel(); renderMselBar(); } if (document.querySelector('.qol-ring')) decorateRing(); } catch (e) { console.warn('[ocp-qol]', e); }
+      try { fixTopologyLabels(); applyNodeShapes(); applyOffNodes(); applyPodCounts(); applyGroupColors(); if (msel.size) { applyMultiSel(); renderMselBar(); } } catch (e) { console.warn('[ocp-qol]', e); }
       mo.takeRecords();
     }
     for (const m of muts) {
       const tgt = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-gcolor, .qol-ring, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
+      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-gcolor, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
       schedule(); return;
     }
   });

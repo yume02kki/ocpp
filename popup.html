@@ -43,16 +43,18 @@
 <h2>Shortcuts</h2>
 <dl>
   <dt>Ctrl+F</dt><dd>Find in list (all rows via API); in topology, jump into "Find by name"</dd>
-  <dt>/</dt><dd>Topology: search; Enter jumps to the match</dd>
+  <dt>/</dt><dd>Topology: search; Enter selects the match (query stays, H / L cycle it)</dd>
+  <dt>H / L</dt><dd>Previous / next node (search matches while a search is set), wraps around</dd>
+  <dt>K / J</dt><dd>One pod more / fewer on the selected node(s)</dd>
   <dt>R</dt><dd>Restart the selected workload (Enter yes, Esc no)</dd>
   <dt>E</dt><dd>Edit its pod count right on the node (Enter / Esc)</dd>
   <dt>T</dt><dd>Turn off (to 0, count remembered) or back on</dd>
   <dt>C</dt><dd>Open its ConfigMap</dd>
-  <dt>Ctrl+click</dt><dd>Select several nodes (on a group: all of it); then ↑ ↓ pods, T toggle, Esc clear</dd>
+  <dt>Ctrl+click</dt><dd>Select several nodes (on a group: all of it); then K J pods, T toggle, Esc clear</dd>
   <dt>← / →</dt><dd>Topology search: previous / next match</dd>
   <dt>Ctrl+F ×2</dt><dd>Browser's own find</dd>
   <dt>Alt+Shift+L</dt><dd>Combined logs for current pod / workload / project</dd>
-  <dt>Esc</dt><dd>Close find / logs panel / quick-action ring; clear topology search</dd>
+  <dt>Esc</dt><dd>Close find / logs panel; clear topology search</dd>
 </dl>
 <script src="popup.js"></script>
 </body>

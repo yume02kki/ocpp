@@ -393,69 +393,39 @@ try:
     shot("35-topology-pod-count")
     lines_pay = d.execute_script("return document.querySelectorAll('g[data-test-id=\"payment-gateway-settlement-reconciliation-worker-eu-west\"] g.pf-topology__node__label > text > tspan').length")
     check("long names use longer lines (2 instead of 4)", lines_pay == 2, lines_pay)
-    # ── quick-action ring ──
-    check("no ring until a node is clicked", not css("[data-qol=ring]"))
-    click_node("storefront-frontend"); time.sleep(0.8)
-    ActionChains(d).move_to_element(css("[data-test-id=zoom-in], .pf-topology-control-bar")[0]).perform(); time.sleep(0.6)
-    ring = css("[data-qol=ring]")
-    check("clicking a node opens the quick-action ring", len(ring) == 1 and ring[0].get_attribute("data-name") == "storefront-frontend")
-    RING_GEOM = """const r = document.querySelector('[data-qol=ring]'), node = [...document.querySelectorAll('g[data-kind=node]')].find(g => g.dataset.id === r.dataset.node && g.querySelector(':scope > g[data-test-id]')); r.parentNode2 = node;
-        const n = node.querySelector('.pf-topology__node__background').getBoundingClientRect();
-        const bs = [...r.querySelectorAll('.qol-ring__bg')].map(c => c.getBoundingClientRect()); const lab = node.querySelector('g.pf-topology__node__label > rect').getBoundingClientRect();
-        const ov = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-        const decos = [...node.querySelectorAll('.pf-topology__node__decorator__bg')].map(c => c.getBoundingClientRect());
-        const top = bs.every(b => { const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return e && e.closest('.qol-ring'); });
-        return [bs.length, bs.every(b => b.bottom < n.top + n.height / 2), bs.every(b => !ov(b, lab) && decos.every(dd => !ov(b, dd))), bs.every((b, i) => bs.every((c, j) => i === j || !ov(b, c))), top]"""
-    g = d.execute_script(RING_GEOM)
-    check("ring: 5 buttons above the node, clear of label/decorators/each other, on top of everything", g == [5, True, True, True, True], g)
-    labels_ring = [b.get_attribute("aria-label") for b in css("[data-qol=ring] .qol-ring__btn")]
-    check("ring offers restart, scale, toggle, ConfigMaps, copy name (with their keys)", labels_ring == ["Restart rollout (R)", "Scale… (E)", "Turn off (T)", "ConfigMaps (2) (C)", "Copy name"], labels_ring)
-    # scale in one go: field, number, Enter — no confirmation dialog
-    ActionChains(d).move_to_element(css("[data-qol=ring-scale] .qol-ring__bg")[0]).click().perform(); time.sleep(0.4)
-    si = css("[data-qol=ring-scale-input]")
-    check("ring Scale opens a focused number field", si and d.execute_script("return document.activeElement === arguments[0]", si[0]) and si[0].get_attribute("value") == "3",
-          si[0].get_attribute("value") if si else None)
-    shot("34-topology-ring-scale")
-    if si:
-        si[0].send_keys(Keys.CONTROL, "a"); si[0].send_keys("2"); si[0].send_keys(Keys.ENTER)
-        check("Enter scales right away (no confirm dialog)", wait(lambda: replicas("storefront-frontend") == 2, 8) and not css("[data-qol=modal-cancel]"), replicas("storefront-frontend"))
-        check("scale field closes after Enter", not css("[data-qol=ring-scale-pop]"))
-        wait(lambda: css("[data-qol=ring-scale]"), 5); time.sleep(0.5)
-        ActionChains(d).move_to_element(css("[data-qol=ring-scale] .qol-ring__bg")[0]).click().perform(); time.sleep(0.4)
-        si = css("[data-qol=ring-scale-input]")
-        si[0].send_keys(Keys.CONTROL, "a"); si[0].send_keys("3"); si[0].send_keys(Keys.ENTER)
-        check("…and back to 3", wait(lambda: replicas("storefront-frontend") == 3, 8), replicas("storefront-frontend"))
-        ActionChains(d).move_to_element(css("[data-qol=ring-scale] .qol-ring__bg")[0]).click().perform(); time.sleep(0.4)
-        ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.4)
-        check("Esc closes the scale field, ring stays", not css("[data-qol=ring-scale-pop]") and css("[data-qol=ring]"))
-    ActionChains(d).move_to_element(css("[data-qol=ring-copy] .qol-ring__bg")[0]).perform(); time.sleep(0.4)
-    check("hovering a ring button shows its caption", d.execute_script("return getComputedStyle(document.querySelector('[data-qol=ring-copy] .qol-ring__cap')).opacity") == "1")
-    shot("32-topology-ring")
-    RING_OFF = """const r = document.querySelector('[data-qol=ring] .qol-ring__bg').getBoundingClientRect(); const node = [...document.querySelectorAll('g[data-kind=node]')].find(g => g.dataset.id === document.querySelector('[data-qol=ring]').dataset.node && g.querySelector(':scope > g[data-test-id]'));
-        const n = node.querySelector('.pf-topology__node__background').getBoundingClientRect(); return [Math.round(r.left - n.left), Math.round(r.top - n.top)]"""
-    off0 = d.execute_script(RING_OFF)
-    d.execute_script(MOVE_JS, "storefront-frontend", "storefront-frontend"); time.sleep(0.6)
-    check("ring follows its node when it moves", d.execute_script(RING_OFF) == off0, [off0, d.execute_script(RING_OFF)])
-    ActionChains(d).move_to_element(css("[data-qol=ring-copy] .qol-ring__bg")[0]).perform(); time.sleep(0.4)
-    ActionChains(d).click().perform(); time.sleep(0.6)
-    check("ring 'Copy name' copies and keeps the selection", wait(lambda: any("storefront-frontend" in t.text for t in css(".qol-toast")), 4) and "selectId" in d.current_url and css("[data-qol=ring]"),
+    # ── quick actions live in the side panel (no ring on the graph) ──
+    click_node("storefront-frontend"); time.sleep(1.2)
+    check("no quick-action ring on the graph", not css(".qol-ring, [data-qol=ring]"))
+    acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-act")]
+    check("panel actions: restart, toggle, logs, copy, ConfigMaps", acts == ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-cm", "topo-cm"], acts)
+    keys = [k.text for k in css("[data-qol=topo-card] .qol-act kbd")]
+    check("action tiles show their keys", keys == ["R", "T", "C"], keys)
+    check("ConfigMaps are buttons", all(b.tag_name == "button" for b in css("[data-qol=topo-cm]")))
+    sel_id = d.execute_script("return new URLSearchParams(location.search).get('selectId')")
+    inview = d.execute_script("""const g = [...document.querySelectorAll('g[data-kind=node]')].find(x => x.dataset.id === arguments[0] && x.querySelector(':scope > g[data-test-id]'));
+        const p = document.querySelector('[data-test=topology-sidepane]').getBoundingClientRect(); return g.getBoundingClientRect().right <= p.left + 1""", sel_id)
+    check("selected node is panned clear of the side panel", inview)
+    ci = css("[data-qol=topo-count]")
+    check("pod count field shows the replicas", ci and ci[0].get_attribute("value") == "3", ci[0].get_attribute("value") if ci else None)
+    shot("32-topology-panel-actions")
+    if ci:
+        ci[0].click(); ci[0].send_keys(Keys.CONTROL, "a"); ci[0].send_keys("2"); ci[0].send_keys(Keys.ENTER)
+        check("typed count + Enter scales right away (no confirm dialog)", wait(lambda: replicas("storefront-frontend") == 2, 8) and not css("[data-qol=modal-cancel]"), replicas("storefront-frontend"))
+        wait(lambda: css("[data-qol=topo-inc]"), 8); time.sleep(0.6)
+        css("[data-qol=topo-inc]")[0].click()
+        check("+ adds a pod", wait(lambda: replicas("storefront-frontend") == 3, 8), replicas("storefront-frontend"))
+    wait(lambda: css("[data-qol=topo-copy]"), 8); time.sleep(0.5)
+    css("[data-qol=topo-copy]")[0].click(); time.sleep(0.6)
+    check("'Copy name' copies and keeps the selection", wait(lambda: any("storefront-frontend" in t.text for t in css(".qol-toast")), 4) and "selectId" in d.current_url,
           [t.text for t in css(".qol-toast")])
-    css("[data-qol=ring-restart]")[0].send_keys(Keys.ENTER)
-    check("ring restart is keyboard-operable and asks first", wait(lambda: css("[data-qol=modal-cancel]"), 5))
+    css("[data-qol=topo-restart]")[0].send_keys(Keys.ENTER)
+    check("restart is keyboard-operable and asks first", wait(lambda: css("[data-qol=modal-cancel]"), 5))
     css("[data-qol=modal-cancel]")[0].click(); time.sleep(0.5)
-    ActionChains(d).move_to_element(css("[data-qol=ring-cm] .qol-ring__bg")[0]).click().perform(); time.sleep(0.5)
-    pop = [b.text for b in css("[data-qol=ring-pop] .qol-pop__item")]
-    check("several ConfigMaps → ring opens a picker", sorted(pop) == ["shared-logging-config", "storefront-frontend-config"], pop)
-    shot("33-topology-ring-configmaps")
-    ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.4)
-    check("Esc closes the picker but keeps the ring", not css("[data-qol=ring-pop]") and css("[data-qol=ring]"))
-    ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.6)
-    check("Esc closes the ring, node stays selected", not css("[data-qol=ring]") and "selectId" in d.current_url)
     click_node("postgres-db"); time.sleep(0.8)
-    check("single ConfigMap is named on its ring button", css("[data-qol=ring-cm]") and css("[data-qol=ring-cm]")[0].get_attribute("aria-label") == "ConfigMap postgres-init-scripts (C)", css("[data-qol=ring-cm]")[0].get_attribute("aria-label") if css("[data-qol=ring-cm]") else None)
+    cmb = css("[data-qol=topo-cm]")
+    check("single ConfigMap is a named button", len(cmb) == 1 and cmb[0].text.startswith("postgres-init-scripts"), [b.text for b in cmb])
     for b in css('[data-test-id="sidebar-close-button"]'):
         b.click(); time.sleep(1)
-    check("closing the side panel removes the ring", wait(lambda: not css("[data-qol=ring]"), 4))
     shot("20-topology-graph")
     # ── topology search: focus + cycle ──
     SEARCH = '.odc-topology-filter-bar input[type="text"]:not([aria-autocomplete])'
@@ -510,8 +480,9 @@ try:
         check("pod-matched node is not faded by the console filter", d.execute_script("return getComputedStyle(document.querySelector('g[data-qol-search=focus] .odc-base-node')).opacity") == "1")
         i.send_keys(Keys.ENTER)
         check("Enter selects the focused node (side panel opens)", wait(lambda: css("[data-qol=topo-card] [data-qol=topo-workload]") and "payment-gateway" in css("[data-qol=topo-card] [data-qol=topo-workload]")[0].get_attribute("title"), 10))
-        check("Enter finishes the search: field cleared, nav and halo gone", wait(lambda: i.get_attribute("value") == "" and not css(".qol-topo-search:not([hidden])") and not css(".qol-focus-halo"), 4)
-              and d.execute_script("return document.activeElement !== arguments[0]", i))
+        check("Enter leaves the field but keeps the query (H/L step matches)", wait(lambda: i.get_attribute("value") == pod and d.execute_script("return document.activeElement !== arguments[0]", i), 4))
+        ActionChains(d).send_keys(Keys.ESCAPE).perform()
+        check("Esc then clears the search: field cleared, nav and halo gone", wait(lambda: i.get_attribute("value") == "" and not css(".qol-topo-search:not([hidden])") and not css(".qol-focus-halo"), 4))
         ab = css('[data-test="topology-sidepane"] [data-test-id="actions-menu-button"]')[0].rect
         check("long name doesn't squash the Actions button", ab["height"] < 45, ab)
         shot("28-topology-search-pod")
@@ -537,18 +508,11 @@ try:
     ActionChains(d).move_to_element(css(".pf-topology-control-bar, [data-test-id=zoom-in]")[0]).perform(); time.sleep(1)
     sel_labels = d.execute_script(LABELS_JS)
     check("labels stay full after selecting a node", all(x == y for x, y in sel_labels), sel_labels)
-    urls = sorted(a.text for a in css("[data-qol=topo-route] .qol-topo__url"))
-    check("routes visible immediately as short addresses", urls == ["shop.apps.ocp.lab.local", "shop.apps.ocp.lab.local/admin"], urls)
-    hrefs = sorted(a.get_attribute("href") for a in css("[data-qol=topo-route] .qol-topo__url"))
-    check("route links keep the scheme", hrefs == ["http://shop.apps.ocp.lab.local/admin", "https://shop.apps.ocp.lab.local/"], hrefs)
-    check("only TLS routes get a lock", len(css("[data-qol=topo-route] .qol-topo__lock")) == 1)
-    acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-topo__actions button")]
-    check("card actions: restart / logs / turn off", acts == ["topo-restart", "topo-logs", "topo-toggle"], acts)
+    check("no Routes section in the card", not css("[data-qol=topo-routes]") and "Routes" not in css("[data-qol=topo-card]")[0].text)
     first = d.execute_script("""const p = document.querySelector('[data-test="topology-sidepane"]'); const c = p.querySelector('.qol-topo');
         const nav = p.querySelector('.co-m-horizontal-nav__menu'); return !!(c && nav && (c.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING))""")
     check("QOL card sits above the Details/Resources tabs", first)
-    check("route URL opens in a new tab", all(a.get_attribute("target") == "_blank" for a in css("[data-qol=topo-route] .qol-topo__url")))
-    check("card shows workload ConfigMaps", sorted(c.text for c in css("[data-qol=topo-cm]")) == ["shared-logging-config", "storefront-frontend-config"])
+    check("card shows workload ConfigMaps", sorted(c.text.split("\n")[0] for c in css("[data-qol=topo-cm]")) == ["shared-logging-config", "storefront-frontend-config"], [c.text for c in css("[data-qol=topo-cm]")])
     # ── pod terminal in the side panel (compact) + logs window ──
     def term_pod(sel="[data-qol=topo-card] [data-qol=term-out]"): return d.execute_script("return document.querySelector(arguments[0])?.dataset.pod || ''", sel)
     def term_lines(sel="[data-qol=topo-card] [data-qol=term-out]"): return len(css(sel + " .qol-term__line:not(.is-sys)"))
@@ -587,13 +551,13 @@ try:
     check("logs window text meets 4.5:1 contrast", not low, low[:4])
     ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.5)
     check("Esc closes the logs window (and its stream)", not css("[data-qol=lmodal]") and d.execute_script("return document.querySelectorAll('.qol-term').length") == 1)
-    low = contrast(".qol-topo__url, .qol-topo__title, .qol-topo .qol-btn:not(:disabled), .qol-topo .qol-muted, .qol-topo .qol-chip, .qol-badge")
+    low = contrast(".qol-topo__title, .qol-topo .qol-btn:not(:disabled), .qol-topo .qol-act:not(:disabled), .qol-topo .qol-muted, .qol-step__hint, .qol-badge")
     check("topology card text meets 4.5:1 contrast", not low, low[:6])
     # switching tabs keeps the card
     for b in css('[data-test="topology-sidepane"] .co-m-horizontal-nav__menu-item button'):
         if b.text == "Details": b.click()
     time.sleep(1)
-    check("card stays when switching side-panel tabs", css("[data-qol=topo-card] [data-qol=topo-route]"))
+    check("card stays when switching side-panel tabs", css("[data-qol=topo-card] [data-qol=topo-restart]"))
     check("card shows the replica count", "3 replicas" in css("[data-qol=topo-workload]")[0].text, css("[data-qol=topo-workload]")[0].text)
     css("[data-qol=topo-logs]")[0].click()
     wait(lambda: len(set(d.execute_script("return [...document.querySelectorAll('.qol-logs__line')].map(l=>l.dataset.pod)"))) >= 3, 15)
@@ -609,8 +573,6 @@ try:
     d.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE); time.sleep(0.5)
     # other nodes
     click_node("payment-gateway-settlement-reconciliation-worker-eu-west"); time.sleep(1.5)
-    pr = [a.text for a in css("[data-qol=topo-route] .qol-topo__url")]
-    check("payment node shows its reencrypt route", pr == ["payments-callbacks.apps.ocp.lab.local"] and "TLS reencrypt" in css("[data-qol=topo-route] .qol-topo__url")[0].get_attribute("title"), pr)
     wait(lambda: term_lines() > 2, 12)
     css("[data-qol=term-expand]")[0].click(); time.sleep(0.8)
     PC = "[data-qol=lmodal] [data-qol=term-container]"
@@ -630,12 +592,10 @@ try:
     check("hovered node's label (top-layer copy) stays full", not any("…" in x for x in hl), hl)
     shot("24-topology-payment")
     click_node("postgres-db"); time.sleep(1.5)
-    check("node without routes says so", "No routes" in css("[data-qol=topo-routes]")[0].text, css("[data-qol=topo-routes]")[0].text)
     # ── ConfigMap editor in the side panel ──
     click_node("storefront-frontend"); time.sleep(0.8)
     d.execute_script("localStorage.removeItem('ocp-qol-cm-history:demo-shop/storefront-frontend-config')")
-    ActionChains(d).move_to_element(css("[data-qol=ring-cm] .qol-ring__bg")[0]).click().perform(); time.sleep(0.5)
-    [b for b in css("[data-qol=ring-pop] .qol-pop__item") if b.text == "storefront-frontend-config"][0].click()
+    [b for b in css("[data-qol=topo-cm]") if b.text.startswith("storefront-frontend-config")][0].click()
     check("picking a ConfigMap opens the editor in the side panel (no page change)", wait(lambda: css("[data-qol=cm-editor] [data-qol=cm-text]"), 8) and "/topology/" in d.current_url, d.current_url)
     cm0 = k8s(f"/api/v1/namespaces/{NS}/configmaps/storefront-frontend-config")
     key0 = sorted(cm0["data"])[0] if cm0.get("data") else None
