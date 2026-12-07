@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.6.0' };
+  window.__ocpQol = { version: '1.7.0' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -830,27 +830,31 @@
   const labelsMatch = (sel, labels) => sel && Object.keys(sel).length && Object.entries(sel).every(([k, v]) => labels[k] === v);
 
   let topoKey = '';
+  // Our card sits in the side panel right below the console's pod-count circle (Details tab)
+  // or right under the tabs (Resources tab). Switching tabs unmounts the tab content, card
+  // included: we keep the element and put it back, so the log stream isn't restarted.
+  let topoCard = null;
   function decorateTopology() {
     const pane = document.querySelector('[data-test="topology-sidepane"]');
-    const existing = document.querySelector('.qol-topo');
     const sel = pane && topologySelection();
     const isWl = sel && (WORKLOAD_KINDS.includes(sel.model.kind) || sel.model.kind === 'Pod');
     const drop = (c) => { if (c) { for (const t of c.querySelectorAll('.qol-term')) t.__dispose && t.__dispose(); c.remove(); } };
-    if (!isWl) { drop(existing); topoKey = ''; const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.remove(); } return; }
+    const dropAll = () => { if (topoCard) drop(topoCard); for (const c of document.querySelectorAll('.qol-topo')) drop(c); topoCard = null; };
+    if (!isWl) { dropAll(); topoKey = ''; const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.remove(); } return; }
     const key = `${sel.ns}/${sel.model.kind}/${sel.name}`;
-    // our card goes under the Details / Resources tabs, on top of the tab's own content
-    const tabs = pane.querySelector('.co-m-horizontal-nav__menu');
-    if (existing && existing.isConnected && topoKey === key && pane.contains(existing)) {
-      if (tabs && existing.previousElementSibling !== tabs) tabs.after(existing);
-      return;
-    }
-    drop(existing);
+    const after = pane.querySelector('.resource-overview__pod-counts') || pane.querySelector('.co-m-horizontal-nav__menu') || pane.querySelector('.resource-overview__heading, .overview__sidebar-pane-head');
+    const place = (c) => {
+      if (!after) { if (c.parentNode !== pane) pane.prepend(c); return; }
+      if (c.previousElementSibling !== after) after.after(c);
+      c.classList.toggle('qol-topo--in-body', !!c.parentNode.closest('.resource-overview__body'));
+    };
+    if (topoCard && topoKey === key && topoCard.dataset.key === key) { place(topoCard); return; }
+    dropAll();
     if (topoKey && topoKey !== key) { const ed = document.querySelector('.qol-cmed'); if (ed) { ed.__dispose && ed.__dispose(); ed.parentNode.classList.remove('qol-has-cmed'); ed.remove(); } }
     topoKey = key;
     const card = el('section', { class: 'qol-topo', 'aria-label': 'QOL quick view', 'data-qol': 'topo-card', dataset: { key } },
       el('div', { class: 'qol-muted' }, 'Loading…'));
-    const anchor = pane.querySelector('.resource-overview__heading, .overview__sidebar-pane-head');
-    if (tabs) tabs.after(card); else if (anchor) anchor.after(card); else pane.prepend(card);
+    topoCard = card; place(card);
     renderTopoCard(card, sel).catch((e) => { card.textContent = `QOL: ${e.message}`; });
   }
   async function renderTopoCard(card, sel) {
@@ -860,7 +864,7 @@
     const obj = w.bare ? await getPod(w.ns, w.name, 0) : await api('GET', objPath(w.model, w.ns, w.name));
     const replicas = await workloadReplicas(w);
     w.replicas = replicas; w.pods = [];
-    if (!card.isConnected) return;
+    if (card !== topoCard) return;
     const refresh = () => { topoKey = ''; schedule(); };
     const ctx = { t: { mode: 'topology', pods: [] }, pods: [], workloads: [w], refresh };
     const tplSpec = w.bare ? obj.spec : obj.spec.template && obj.spec.template.spec;
@@ -868,16 +872,21 @@
 
     const scalable = !!(w.model && w.model.scalable);
     const saved = pausedReplicas(obj);
-    const kb = (k) => (S.vimKeys !== false && k ? el('kbd', { class: 'qol-act__key' }, k) : null);
-    // one action tile: icon, label, key hint
-    const act = (icon, label, title, onClick, { tid, key, tone, disabled } = {}) => el('button', {
-      class: `qol-act${tone ? ` qol-act--${tone}` : ''}`, type: 'button', title, onclick: onClick, disabled: !!disabled, 'data-qol': tid,
-    }, ico(icon), el('span', { class: 'qol-act__label' }, label), kb(key));
-    // pod count: − [n] +, Enter applies a typed number (big jumps need a second Enter)
+    const keys = S.vimKeys !== false;
+    const tip = (t, k) => (keys && k ? `${t} (${k})` : t);
+    // laid out like the console's own Details: a description list (label / value), PatternFly
+    // inline link buttons, so it reads as part of the panel rather than a widget on top of it
+    const pair = (label, value, { wide, tid } = {}) => el('div', { class: `qol-dl__pair${wide ? ' qol-dl__pair--wide' : ''}`, 'data-qol': tid },
+      el('dt', {}, label), el('dd', {}, value));
+    const linkBtn = (icon, label, title, onClick, { tid, danger, disabled } = {}) => el('button', {
+      class: `pf-v5-c-button pf-m-link pf-m-inline qol-dl__btn${danger ? ' pf-m-danger' : ''}`, type: 'button', title, onclick: onClick, disabled: !!disabled, 'data-qol': tid,
+    }, el('span', { class: 'pf-v5-c-button__icon pf-m-start' }, ico(icon)), label);
+    // pod count: the number itself is the field (click it, type, Enter; big jumps need a second Enter)
     const wkey = `${w.ns}/${w.kind}/${w.name}`;
     const cntInput = el('input', { class: 'qol-step__input', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false',
-      value: String(replicas ?? 0), 'aria-label': `Pods for ${w.name}`, title: 'Type a number, Enter to scale', disabled: !scalable, 'data-qol': 'topo-count' });
-    const stepHint = el('span', { class: 'qol-step__hint', 'aria-live': 'polite', 'data-qol': 'topo-count-hint' }, S.vimKeys !== false ? 'K / J · E to type' : '');
+      value: String(replicas ?? 0), 'aria-label': `Pods for ${w.name}`, title: tip('Click to type a pod count, Enter to scale', 'E'), disabled: !scalable, 'data-qol': 'topo-count' });
+    const hintText = saved != null ? `off · ${saved} saved${keys ? ' · T turns it on' : ''}` : keys ? 'K / J ±1 · E to type' : 'click to type';
+    const stepHint = el('span', { class: 'qol-step__hint', 'aria-live': 'polite', 'data-qol': 'topo-count-hint' }, hintText);
     let armed = NaN;
     const applyTyped = async () => {
       const n = parseCount(cntInput.value), cur = replicas ?? 0;
@@ -896,31 +905,31 @@
       }
     });
     cntInput.addEventListener('input', () => { cntInput.classList.remove('is-bad', 'is-warn'); armed = NaN; stepHint.textContent = 'Enter to scale · Esc to cancel'; });
-    const stepBtn = (d) => el('button', { class: 'qol-step__btn', type: 'button', disabled: !scalable, 'aria-label': d > 0 ? 'One pod more' : 'One pod fewer',
-      title: d > 0 ? 'One pod more (K)' : 'One pod fewer (J)', 'data-qol': d > 0 ? 'topo-inc' : 'topo-dec', onclick: () => bumpWorkload(w, d) }, ico(d > 0 ? 'plus' : 'minus'));
-    const stepper = el('div', { class: 'qol-step', 'data-wkey': wkey, 'data-cur': String(replicas ?? 0) },
-      el('span', { class: 'qol-step__lbl' }, 'Pods'), stepBtn(-1), cntInput, stepBtn(1), stepHint);
-    const cmBtns = cms.map((cm, i) => el('button', { class: 'qol-act qol-act--cm', type: 'button', title: `Edit ConfigMap ${cm.name}\n${cm.how.join(', ')}`, 'data-qol': 'topo-cm',
-      onclick: () => openCmEditor(w.ns, cm.name, w.name) }, ico('configmap'), el('span', { class: 'qol-act__label' }, cm.name), kb(i === 0 ? 'C' : '')));
+    cntInput.addEventListener('focus', () => cntInput.select());
+    cntInput.addEventListener('blur', () => { if (!cntInput.classList.contains('is-warn')) { cntInput.value = String(replicas ?? 0); stepHint.textContent = hintText; cntInput.classList.remove('is-bad'); } });
+    const podCount = el('span', { class: 'qol-step', 'data-wkey': wkey, 'data-cur': String(replicas ?? 0) }, cntInput, stepHint);
+    const cmLinks = cms.map((cm, i) => el('div', {}, el('a', { class: 'qol-dl__cm', href: BASE + `k8s/ns/${w.ns}/configmaps/${cm.name}`, title: tip(`Edit ${cm.name} here (${cm.how.join(', ')})`, i === 0 ? 'C' : ''), 'data-qol': 'topo-cm',
+      onclick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); openCmEditor(w.ns, cm.name, w.name); } }, cm.name)));
     for (const old of card.querySelectorAll('.qol-term')) old.__dispose && old.__dispose();
     card.textContent = '';
-    card.append(...[ // (native append would print a null as text)
-      el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Actions'),
-        el('span', { class: 'qol-muted', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, saved != null ? `off · ${saved} saved` : replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : '')),
-      scalable ? stepper : null,
-      el('div', { class: 'qol-topo__actions' },
-        act('restart', 'Restart', 'Rolling restart of this workload', () => doRestart(ctx), { tid: 'topo-restart', key: 'R' }),
+    card.append(el('dl', { class: 'qol-dl' }, ...[ // (native append would print a null as text)
+      pair('Quick actions', el('div', { class: 'qol-dl__actions' },
+        linkBtn('restart', 'Restart rollout', tip('Rolling restart of this workload', 'R'), () => doRestart(ctx), { tid: 'topo-restart' }),
         saved != null
-          ? act('power', `Turn on (${saved})`, `Back to ${saved} pods`, () => doToggle(w, null, refresh), { tid: 'topo-toggle', key: 'T', tone: 'on' })
-          : act('power', 'Turn off', scalable ? 'Scale to 0 and remember the count; toggle again to restore it' : 'Not scalable', () => doToggle(w, null, refresh), { tid: 'topo-toggle', key: 'T', tone: 'danger', disabled: !scalable || !replicas }),
-        act('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { tid: 'topo-logs' }),
-        act('copy', 'Copy name', `Copy "${w.name}"`, () => copyText(w.name), { tid: 'topo-copy' })),
-      cmBtns.length ? el('div', { class: 'qol-topo__sub' }, cmBtns.length > 1 ? `ConfigMaps (${cmBtns.length})` : 'ConfigMap') : null,
-      cmBtns.length ? el('div', { class: 'qol-topo__actions qol-topo__actions--cms' }, cmBtns) : null,
-      el('div', { class: 'qol-topo__head qol-topo__head--logs' }, el('h2', { class: 'qol-topo__title' }, 'Logs'),
-        el('button', { class: 'qol-btn qol-btn--sm qol-btn--ghost', type: 'button', title: 'Open a large log view with every pod', 'data-qol': 'term-expand',
-          onclick: (e) => { const t = e.currentTarget.closest('.qol-topo').querySelector('.qol-term'); logModal(w, t && t.__pod && t.__pod()); } }, ico('expand'), 'Expand')),
-      podTerminal(w, { selectPod: sel.model.kind === 'Pod' ? sel.name : null })].filter(Boolean));
+          ? linkBtn('power', `Turn on (${saved})`, tip(`Back to ${saved} pods`, 'T'), () => doToggle(w, null, refresh), { tid: 'topo-toggle' })
+          : linkBtn('power', 'Turn off', scalable ? tip('Scale to 0 and remember the count; toggle again to restore it', 'T') : 'Not scalable', () => doToggle(w, null, refresh), { tid: 'topo-toggle', danger: true, disabled: !scalable || !replicas }),
+        linkBtn('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { tid: 'topo-logs' }),
+        linkBtn('copy', 'Copy name', `Copy "${w.name}"`, () => copyText(w.name), { tid: 'topo-copy' })), { wide: true }),
+      scalable ? pair('Pod count', [podCount, el('span', { class: 'qol-dl__sr', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` },
+        saved != null ? `off · ${saved} saved` : `${replicas ?? 0} replica${replicas === 1 ? '' : 's'}`)])
+        : pair('Kind', el('span', { 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, w.kind)),
+      cmLinks.length ? pair(cmLinks.length > 1 ? 'ConfigMaps' : 'ConfigMap', cmLinks) : pair('ConfigMap', el('span', { class: 'qol-muted' }, 'none')),
+      el('div', { class: 'qol-dl__pair qol-dl__pair--wide' },
+        el('dt', { class: 'qol-dl__logs-head' }, 'Logs',
+          el('button', { class: 'pf-v5-c-button pf-m-link pf-m-inline qol-dl__btn', type: 'button', title: 'Open a large log view with every pod', 'data-qol': 'term-expand',
+            onclick: (e) => { const t = e.currentTarget.closest('.qol-topo').querySelector('.qol-term'); logModal(w, t && t.__pod && t.__pod()); } },
+            el('span', { class: 'pf-v5-c-button__icon pf-m-start' }, ico('expand')), 'Expand')),
+        el('dd', {}, podTerminal(w, { selectPod: sel.model.kind === 'Pod' ? sel.name : null })))].filter(Boolean)));
   }
 
   // "storefront-frontend-8686847d5b-4cj5j" → "…4cj5j" style short tab names (owner prefix dropped)

@@ -396,11 +396,11 @@ try:
     # ── quick actions live in the side panel (no ring on the graph) ──
     click_node("storefront-frontend"); time.sleep(1.2)
     check("no quick-action ring on the graph", not css(".qol-ring, [data-qol=ring]"))
-    acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-act")]
-    check("panel actions: restart, toggle, logs, copy, ConfigMaps", acts == ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-cm", "topo-cm"], acts)
-    keys = [k.text for k in css("[data-qol=topo-card] .qol-act kbd")]
-    check("action tiles show their keys", keys == ["R", "T", "C"], keys)
-    check("ConfigMaps are buttons", all(b.tag_name == "button" for b in css("[data-qol=topo-cm]")))
+    acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-dl__btn")]
+    check("panel quick actions: restart, toggle, logs, copy, expand (PF link buttons)", acts == ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "term-expand"], acts)
+    dts = [x.text for x in css("[data-qol=topo-card] dl.qol-dl > .qol-dl__pair > dt")]
+    check("laid out as a description list like Details", dts[:3] == ["Quick actions", "Pod count", "ConfigMaps"], dts)
+    check("ConfigMaps are links to the ConfigMap", all(b.tag_name == "a" and "/configmaps/" in b.get_attribute("href") for b in css("[data-qol=topo-cm]")))
     sel_id = d.execute_script("return new URLSearchParams(location.search).get('selectId')")
     inview = d.execute_script("""const g = [...document.querySelectorAll('g[data-kind=node]')].find(x => x.dataset.id === arguments[0] && x.querySelector(':scope > g[data-test-id]'));
         const p = document.querySelector('[data-test=topology-sidepane]').getBoundingClientRect(); return g.getBoundingClientRect().right <= p.left + 1""", sel_id)
@@ -411,8 +411,8 @@ try:
     if ci:
         ci[0].click(); ci[0].send_keys(Keys.CONTROL, "a"); ci[0].send_keys("2"); ci[0].send_keys(Keys.ENTER)
         check("typed count + Enter scales right away (no confirm dialog)", wait(lambda: replicas("storefront-frontend") == 2, 8) and not css("[data-qol=modal-cancel]"), replicas("storefront-frontend"))
-        wait(lambda: css("[data-qol=topo-inc]"), 8); time.sleep(0.6)
-        css("[data-qol=topo-inc]")[0].click()
+        wait(lambda: css("[data-qol=topo-count]"), 8); time.sleep(0.6)
+        d.execute_script("document.activeElement && document.activeElement.blur()"); ActionChains(d).send_keys("k").perform()
         check("+ adds a pod", wait(lambda: replicas("storefront-frontend") == 3, 8), replicas("storefront-frontend"))
     wait(lambda: css("[data-qol=topo-copy]"), 8); time.sleep(0.5)
     css("[data-qol=topo-copy]")[0].click(); time.sleep(0.6)
@@ -423,7 +423,7 @@ try:
     css("[data-qol=modal-cancel]")[0].click(); time.sleep(0.5)
     click_node("postgres-db"); time.sleep(0.8)
     cmb = css("[data-qol=topo-cm]")
-    check("single ConfigMap is a named button", len(cmb) == 1 and cmb[0].text.startswith("postgres-init-scripts"), [b.text for b in cmb])
+    check("single ConfigMap is named", len(cmb) == 1 and cmb[0].text.startswith("postgres-init-scripts"), [b.text for b in cmb])
     for b in css('[data-test-id="sidebar-close-button"]'):
         b.click(); time.sleep(1)
     shot("20-topology-graph")
@@ -510,8 +510,8 @@ try:
     check("labels stay full after selecting a node", all(x == y for x, y in sel_labels), sel_labels)
     check("no Routes section in the card", not css("[data-qol=topo-routes]") and "Routes" not in css("[data-qol=topo-card]")[0].text)
     first = d.execute_script("""const p = document.querySelector('[data-test="topology-sidepane"]'); const c = p.querySelector('.qol-topo');
-        const nav = p.querySelector('.co-m-horizontal-nav__menu'); return !!(c && nav && c.previousElementSibling === nav)""")
-    check("QOL card sits right under the Details/Resources tabs (header and tabs untouched)", first)
+        const prev = c && c.previousElementSibling; return !!(prev && prev.matches('.resource-overview__pod-counts, .co-m-horizontal-nav__menu'))""")
+    check("QOL card sits below the pod circle (Details) / under the tabs (Resources); header and tabs untouched", first)
     check("card shows workload ConfigMaps", sorted(c.text.split("\n")[0] for c in css("[data-qol=topo-cm]")) == ["shared-logging-config", "storefront-frontend-config"], [c.text for c in css("[data-qol=topo-cm]")])
     # ── pod terminal in the side panel (compact) + logs window ──
     def term_pod(sel="[data-qol=topo-card] [data-qol=term-out]"): return d.execute_script("return document.querySelector(arguments[0])?.dataset.pod || ''", sel)
@@ -521,7 +521,7 @@ try:
     check("terminal streams one pod and names it", term_pod() in sf_pods and css("[data-qol=term-pod]")[0].get_attribute("textContent") == term_pod(), [term_pod(), sf_pods])
     check("terminal shows pod position", css("[data-qol=term-pos]")[0].text == f"{sf_pods.index(term_pod()) + 1}/{len(sf_pods)}", css("[data-qol=term-pos]")[0].text)
     check("compact terminal has no buttons of its own", not [b for b in css("[data-qol=topo-card] .qol-term button") if b.is_displayed()])
-    check("Logs heading has a single Expand button", len(css("[data-qol=topo-card] .qol-topo__head--logs button")) == 1)
+    check("Logs label has a single Expand button", len(css("[data-qol=topo-card] .qol-dl__logs-head button")) == 1)
     first_pod = term_pod()
     css("[data-qol=topo-card] [data-qol=term-out]")[0].click(); time.sleep(0.2)
     ActionChains(d).send_keys(Keys.ARROW_RIGHT).perform()
@@ -551,14 +551,14 @@ try:
     check("logs window text meets 4.5:1 contrast", not low, low[:4])
     ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.5)
     check("Esc closes the logs window (and its stream)", not css("[data-qol=lmodal]") and d.execute_script("return document.querySelectorAll('.qol-term').length") == 1)
-    low = contrast(".qol-topo__title, .qol-topo .qol-btn:not(:disabled), .qol-topo .qol-act:not(:disabled), .qol-topo .qol-muted, .qol-step__hint, .qol-badge")
+    low = contrast(".qol-topo dt, .qol-topo .qol-dl__btn:not(:disabled), .qol-topo .qol-dl__cm, .qol-topo .qol-muted, .qol-step__hint, .qol-step__input, .qol-badge")
     check("topology card text meets 4.5:1 contrast", not low, low[:6])
     # switching tabs keeps the card
     for b in css('[data-test="topology-sidepane"] .co-m-horizontal-nav__menu-item button'):
         if b.text == "Details": b.click()
     time.sleep(1)
     check("card stays when switching side-panel tabs", css("[data-qol=topo-card] [data-qol=topo-restart]"))
-    check("card shows the replica count", "3 replicas" in css("[data-qol=topo-workload]")[0].text, css("[data-qol=topo-workload]")[0].text)
+    check("card shows the pod count", css("[data-qol=topo-count]")[0].get_attribute("value") == "3", css("[data-qol=topo-count]")[0].get_attribute("value"))
     css("[data-qol=topo-logs]")[0].click()
     wait(lambda: len(set(d.execute_script("return [...document.querySelectorAll('.qol-logs__line')].map(l=>l.dataset.pod)"))) >= 3, 15)
     check("card 'All pod logs' streams the workload's pods", len(css(".qol-logs__chip")) == 3, len(css(".qol-logs__chip")))

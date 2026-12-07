@@ -108,7 +108,7 @@ def node(pg, name):
 
 def click_node(pg, name):
     node(pg, name).click()
-    pg.wait_for_selector(f'[data-qol=topo-workload][title$=" {name}"]', timeout=8000)
+    pg.wait_for_selector(f'[data-qol=topo-workload][title$=" {name}"]', state="attached", timeout=8000)
     pg.wait_for_timeout(600)  # side panel slides in
 
 

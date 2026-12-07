@@ -248,8 +248,7 @@ html.pf-v5-theme-dark input.qol-select, html.pf-v5-theme-dark input.qol-select-a
 
 /* ── topology side panel card ──────────────────────────────────────────────── */
 .qol-topo {
-  margin: 16px 20px 8px; padding: 12px 14px; border: 1px solid var(--qol-border);
-  border-radius: 8px; background: var(--qol-bg-2); color: var(--qol-fg); font: 14px/1.45 var(--qol-font);
+  margin: 20px 20px 4px; padding: 0; border: 0; background: none; color: var(--qol-fg); font: 14px/1.5 var(--qol-font);
 }
 .qol-topo__head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin: 0 0 6px; }
 .qol-topo__head + .qol-topo__actions { margin-top: 2px; }
@@ -520,59 +519,7 @@ html.pf-v5-theme-dark .qol-msel { fill: rgba(115, 188, 247, .1); }
 .qol-mbar__set.is-bad { border-color: var(--qol-danger); }
 .qol-modal__list { margin: 8px 0 0; padding-left: 18px; line-height: 1.6; }
 
-/* ── side-panel quick actions ───────────────────────────────────────────────── */
-.qol-topo__actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
-.qol-topo__sub { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--qol-fg-2); text-transform: uppercase; letter-spacing: .04em; }
-.qol-act {
-  display: flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 0 8px 0 10px; box-sizing: border-box;
-  border: 1px solid var(--qol-border); border-radius: 6px; background: var(--qol-bg); color: var(--qol-fg);
-  font: 500 13px var(--qol-font); cursor: pointer; text-align: left;
-  transition: border-color .12s, background .12s, color .12s, box-shadow .12s;
-}
-.qol-act .qol-ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--qol-fg-2); transition: color .12s; }
-.qol-act__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qol-act__key {
-  flex: none; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border: 1px solid var(--qol-border); border-bottom-width: 2px;
-  border-radius: 4px; font: 600 11px/15px var(--qol-mono); text-align: center; color: var(--qol-fg-2); background: var(--qol-bg-2);
-}
-.qol-act:hover:not(:disabled) { border-color: var(--qol-accent); box-shadow: 0 1px 3px rgba(3, 3, 3, .12); }
-.qol-act:hover:not(:disabled) .qol-ico { color: var(--qol-accent); }
-.qol-act:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
-.qol-act:focus-visible { outline: 2px solid var(--qol-accent); outline-offset: 1px; }
-.qol-act:disabled { opacity: .45; cursor: not-allowed; }
-.qol-act--danger .qol-ico, .qol-act--danger { color: var(--qol-danger); }
-.qol-act--danger:hover:not(:disabled) { border-color: var(--qol-danger); background: var(--qol-row-bad); }
-.qol-act--danger:hover:not(:disabled) .qol-ico { color: var(--qol-danger); }
-.qol-act--on { border-color: var(--qol-success); }
-.qol-act--on .qol-ico { color: var(--qol-success); }
-.qol-act--on:hover:not(:disabled) { border-color: var(--qol-success); background: rgba(62, 134, 53, .08); }
-.qol-act--on:hover:not(:disabled) .qol-ico { color: var(--qol-success); }
-.qol-topo__actions--cms { grid-template-columns: 1fr; }
-.qol-act--cm { font-family: var(--qol-mono); font-size: 12.5px; }
-.qol-act--cm .qol-ico { color: var(--qol-accent); }
 
-/* pod count stepper */
-.qol-step { display: flex; align-items: center; gap: 0; margin: 0 0 10px; }
-.qol-step__lbl { font-size: 13px; color: var(--qol-fg-2); margin-right: 10px; }
-.qol-step__btn {
-  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; box-sizing: border-box;
-  border: 1px solid var(--qol-border); background: var(--qol-bg); color: var(--qol-fg); cursor: pointer; transition: border-color .12s, color .12s;
-}
-.qol-step__btn:first-of-type { border-radius: 6px 0 0 6px; }
-.qol-step__btn:last-of-type { border-radius: 0 6px 6px 0; }
-.qol-step__btn .qol-ico { width: 14px; height: 14px; margin: 0; }
-.qol-step__btn:hover:not(:disabled) { color: var(--qol-accent); border-color: var(--qol-accent); position: relative; z-index: 1; }
-.qol-step__btn:disabled { opacity: .45; cursor: not-allowed; }
-.qol-step__input {
-  width: 54px; height: 32px; box-sizing: border-box; margin: 0 -1px; border: 1px solid var(--qol-border); border-radius: 0; text-align: center;
-  background: var(--qol-bg); color: var(--qol-fg); font: 600 15px "RedHatDisplay", "Red Hat Display", var(--qol-font); font-variant-numeric: tabular-nums;
-}
-.qol-step__input:focus { outline: none; border-color: var(--qol-accent); position: relative; z-index: 2; box-shadow: 0 0 0 1px var(--qol-accent) inset; }
-.qol-step__input.is-pending { color: var(--qol-accent); }
-.qol-step__input.is-bad { border-color: var(--qol-danger); position: relative; z-index: 2; }
-.qol-step__input.is-warn { border-color: var(--qol-warn); position: relative; z-index: 2; }
-.qol-step__hint { margin-left: 10px; font-size: 12px; color: var(--qol-fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.qol-step:has(.is-bad) .qol-step__hint { color: var(--qol-danger); }
 
 /* ── session history: pill + list ──────────────────────────────────────────── */
 .qol-hist {
@@ -612,3 +559,30 @@ html.pf-v5-theme-dark .qol-msel { fill: rgba(115, 188, 247, .1); }
 .qol-histp__foot { padding: 7px 12px; border-top: 1px solid var(--qol-border); font-size: 12px; }
 @keyframes qol-rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .qol-histp { animation: none; } }
+/* inside the Details tab body (below the pod circle) the body already has side padding */
+.qol-topo.qol-topo--in-body { margin: 4px 0 4px; }
+
+/* ── side panel, description-list layout (matches the console's Details) ─────── */
+.qol-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; margin: 0; }
+.qol-dl__pair { min-width: 0; margin-bottom: 20px; }
+.qol-dl__pair--wide { grid-column: 1 / -1; }
+.qol-dl dt { font-weight: 700; font-size: 14px; line-height: 1.5; margin: 0 0 4px; color: var(--qol-fg); }
+.qol-dl dd { margin: 0; overflow-wrap: anywhere; }
+.qol-dl__actions { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.qol-dl__btn.pf-v5-c-button { font-size: 14px; }
+.qol-dl__btn .qol-ico { width: 14px; height: 14px; margin: 0; }
+.qol-dl__logs-head { display: flex; align-items: baseline; justify-content: space-between; }
+.qol-dl__logs-head .qol-dl__btn { font-weight: 400; }
+.qol-dl__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.qol-dl__cm { font-family: inherit; }
+.qol-dl .qol-step { display: inline-flex; align-items: baseline; gap: 8px; margin: 0; }
+.qol-dl .qol-step__input {
+  width: 6ch; height: auto; padding: 0 2px; margin: 0; border: 0; border-bottom: 1px dotted var(--qol-fg-2); border-radius: 0; background: none;
+  color: var(--qol-fg); font: 14px/1.5 var(--qol-font); text-align: left; font-variant-numeric: tabular-nums; cursor: text;
+}
+.qol-dl .qol-step__input:hover:not(:disabled) { border-bottom-color: var(--qol-accent); }
+.qol-dl .qol-step__input:focus { outline: none; border-bottom: 2px solid var(--qol-accent); box-shadow: none; }
+.qol-dl .qol-step__input.is-bad { border-bottom: 2px solid var(--qol-danger); }
+.qol-dl .qol-step__input.is-warn { border-bottom: 2px solid var(--qol-warn); }
+.qol-dl .qol-step:has(.is-bad) .qol-step__hint { color: var(--qol-danger); }
+.qol-dl .qol-step__hint { margin: 0; font-size: 12px; color: var(--qol-fg-2); white-space: normal; }

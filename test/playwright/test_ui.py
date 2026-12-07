@@ -55,6 +55,10 @@ SF = "storefront-frontend"
 SF_DEP = f"/apis/apps/v1/namespaces/{NS}/deployments/{SF}"
 
 
+def blur(page):
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+
+
 def wait_replicas(page, dep, want, t=8):
     t0 = time.time()
     while k8s(page, dep)["spec"]["replicas"] != want:
@@ -64,28 +68,39 @@ def wait_replicas(page, dep, want, t=8):
 def test_no_ring_and_actions_in_panel(page):
     topo(page)
     t0 = time.time(); node(page, SF).click()
-    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {SF}"]'); dt = time.time() - t0
+    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {SF}"]', state="attached"); dt = time.time() - t0
     assert dt < 3, f"panel actions took {dt:.2f}s"
     page.wait_for_timeout(800)
     assert page.locator(".qol-ring, [data-qol=ring]").count() == 0
     card = page.locator("[data-qol=topo-card]")
     assert "Routes" not in card.inner_text() and page.locator("[data-qol=topo-routes]").count() == 0
-    # the console's header and Details/Resources tabs stay where they were; the card sits on top of the tab content
-    assert card.evaluate("c => c.previousElementSibling && c.previousElementSibling.matches('.co-m-horizontal-nav__menu')")
-    tabs_y = page.locator("[data-test=topology-sidepane] .co-m-horizontal-nav__menu").bounding_box()["y"]
-    assert tabs_y < card.bounding_box()["y"]
-    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-count", "topo-inc", "topo-dec", "topo-cm"]:
+    # the console's header and tabs stay where they were: Details → card right below the pod circle,
+    # Resources → card right under the tabs. Switching tabs keeps the same card (log stream not restarted).
+    tab = lambda t: page.locator("[data-test=topology-sidepane] .co-m-horizontal-nav__menu-item button", has_text=t).first
+    tab("Details").click(); page.wait_for_timeout(700)
+    page.evaluate("window.__term = document.querySelector('[data-qol=topo-card] .qol-term')")
+    assert card.evaluate("c => !!c.previousElementSibling && c.previousElementSibling.matches('.resource-overview__pod-counts')"), "Details: below the pod circle"
+    ring = page.locator("[data-test=topology-sidepane] .resource-overview__pod-counts").bounding_box()
+    assert card.bounding_box()["y"] >= ring["y"] + ring["height"]
+    tab("Resources").click(); page.wait_for_timeout(700)
+    assert card.evaluate("c => !!c.previousElementSibling && c.previousElementSibling.matches('.co-m-horizontal-nav__menu')"), "Resources: under the tabs"
+    tab("Details").click(); page.wait_for_timeout(700)
+    assert page.evaluate("window.__term === document.querySelector('[data-qol=topo-card] .qol-term')"), "same terminal after switching tabs"
+    assert page.locator("[data-qol=topo-card]").count() == 1
+    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy", "topo-count", "topo-cm", "term-expand"]:
         assert card.locator(f"[data-qol={tid}]").count() >= 1, tid
     # buttons, not links; no accent stripe on the card
-    assert page.locator("[data-qol=topo-cm]").first.evaluate("e => e.tagName") == "BUTTON"
-    assert card.evaluate("e => getComputedStyle(e).borderLeftWidth") == "1px"
-    # key hints shown on the tiles
-    assert card.locator("[data-qol=topo-restart] kbd").inner_text() == "R"
-    assert card.locator("[data-qol=topo-toggle] kbd").inner_text() == "T"
-    assert card.locator("[data-qol=topo-cm] kbd").first.inner_text() == "C"
-    # tiles are the same height and don't overflow their grid cells
-    hs = {round(b.bounding_box()["height"]) for b in card.locator(".qol-act").all()}
-    assert len(hs) == 1, hs
+    # laid out like the console's Details: a description list, PatternFly link buttons, no box
+    assert card.locator("dl.qol-dl > .qol-dl__pair > dt").all_inner_texts()[:3] == ["Quick actions", "Pod count", "ConfigMaps"]
+    assert card.evaluate("e => getComputedStyle(e).borderTopWidth + ' ' + getComputedStyle(e).backgroundColor") in ("0px rgba(0, 0, 0, 0)", "0px transparent")
+    for tid in ["topo-restart", "topo-toggle", "topo-logs", "topo-copy"]:
+        assert "pf-m-link" in card.locator(f"[data-qol={tid}]").get_attribute("class")
+    assert "(R)" in card.locator("[data-qol=topo-restart]").get_attribute("title") and "(T)" in card.locator("[data-qol=topo-toggle]").get_attribute("title")
+    assert "(C)" in card.locator("[data-qol=topo-cm]").first.get_attribute("title")
+    # dt labels look like the console's own (same weight and size as "Name")
+    mine = card.locator("dt").first.evaluate("e => [getComputedStyle(e).fontWeight, getComputedStyle(e).fontSize].join()")
+    theirs = page.evaluate("(() => { const d = [...document.querySelectorAll('[data-test=topology-sidepane] dt')].find(x => !x.closest('.qol-topo')); return d && [getComputedStyle(d).fontWeight, getComputedStyle(d).fontSize].join(); })()")
+    assert theirs is None or mine == theirs, (mine, theirs)
     shot(page, "panel-actions")
 
 
@@ -101,7 +116,7 @@ def test_panel_is_keyboard_usable(page):
     page.locator("[data-qol=topo-restart]").focus()
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.dataset.qol") == "topo-toggle"
-    names = page.evaluate("[...document.querySelectorAll('[data-qol=topo-card] .qol-act')].map(b => b.title)")
+    names = page.evaluate("[...document.querySelectorAll('[data-qol=topo-card] .qol-dl__btn')].map(b => b.title)")
     assert all(names), names
 
 
@@ -130,16 +145,17 @@ def test_selected_node_is_never_left_under_the_panel(page):
         assert nb["x"] + nb["width"] <= pane["x"] + 1, f"{sel} sits under the side panel"
 
 
-def test_panel_stepper_plus_minus_batches(page):
+def test_panel_count_click_to_type_and_k_shows_pending(page):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        for _ in range(2): page.locator("[data-qol=topo-inc]").click()
-        assert page.locator("[data-qol=topo-count]").input_value() == str(before + 2), "shows the pending count at once"
+        inp = page.locator("[data-qol=topo-count]")
+        inp.click()
+        assert inp.evaluate("e => e === document.activeElement && e.selectionStart === 0 && e.selectionEnd === e.value.length"), "click selects the number"
+        page.keyboard.press("Escape"); blur(page)
+        page.keyboard.press("k"); page.keyboard.press("k")
+        assert inp.input_value() == str(before + 2), "shows the pending count at once"
         wait_replicas(page, SF_DEP, before + 2)
-        page.wait_for_function(f"document.querySelector('[data-qol=topo-count]')?.value === '{before + 2}'")
-        page.locator("[data-qol=topo-dec]").click()
-        wait_replicas(page, SF_DEP, before + 1)
     finally:
         k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
 
@@ -569,7 +585,7 @@ def test_slash_search_enter_selects(page):
     topo(page)
     page.keyboard.press("/"); page.keyboard.type("postgres"); page.wait_for_timeout(300); page.keyboard.press("Enter")
     page.wait_for_function("new URLSearchParams(location.search).get('selectId')")
-    page.wait_for_selector('[data-qol=topo-workload][title$=" postgres-db"]')
+    page.wait_for_selector('[data-qol=topo-workload][title$=" postgres-db"]', state="attached")
 
 
 def test_R_confirm_bar_enter_and_esc(page):
@@ -673,7 +689,7 @@ def test_ctrl_click_starts_from_current_selection_and_plain_click_clears(page):
     assert msel_ids(page) == sorted([PAY, "postgres-db"])
     node(page, PAY).click()  # plain click
     page.wait_for_selector("[data-qol=msel-bar]", state="detached")
-    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {PAY}"]')
+    page.wait_for_selector(f'[data-qol=topo-workload][title$=" {PAY}"]', state="attached")
 
 
 def test_multi_count_up_down(page):
@@ -731,16 +747,12 @@ def test_side_panel_has_no_stray_text(page, w):
 
 
 # ── session history: undo / redo ─────────────────────────────────────────────
-def blur(page):
-    page.evaluate("document.activeElement && document.activeElement.blur()")
-
-
 def test_history_undo_redo_scale(page):
     topo(page); click_node(page, SF)
     assert page.locator("[data-qol=hist]").count() == 0, "no pill before any change"
     before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        page.locator("[data-qol=topo-inc]").click()
+        blur(page); page.keyboard.press("k")
         wait_replicas(page, SF_DEP, before + 1)
         pill = page.locator("[data-qol=hist]"); pill.wait_for()
         assert page.locator("[data-qol=hist-count]").inner_text() == "1"
@@ -788,11 +800,11 @@ def test_history_new_change_drops_redo(page):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        page.locator("[data-qol=topo-inc]").click(); wait_replicas(page, SF_DEP, before + 1)
+        blur(page); page.keyboard.press("k"); wait_replicas(page, SF_DEP, before + 1)
         blur(page); page.keyboard.press("u"); wait_replicas(page, SF_DEP, before)
-        page.wait_for_function("document.querySelector('[data-qol=topo-inc]') && !document.querySelector('[data-qol=hist-redo]').disabled")
+        page.wait_for_function("!document.querySelector('[data-qol=hist-redo]').disabled")
         page.wait_for_timeout(600)
-        page.locator("[data-qol=topo-inc]").click(); page.locator("[data-qol=topo-inc]").click()
+        blur(page); page.keyboard.press("k"); page.keyboard.press("k")
         wait_replicas(page, SF_DEP, before + 2)
         page.wait_for_function("document.querySelector('[data-qol=hist-redo]').disabled")
         page.locator("[data-qol=hist-open]").click()
@@ -806,7 +818,7 @@ def test_history_undo_asks_when_changed_since(page):
     topo(page); click_node(page, SF)
     before = k8s(page, SF_DEP)["spec"]["replicas"]
     try:
-        page.locator("[data-qol=topo-inc]").click(); wait_replicas(page, SF_DEP, before + 1)
+        blur(page); page.keyboard.press("k"); wait_replicas(page, SF_DEP, before + 1)
         k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before + 3}})  # someone else scales it
         blur(page); page.keyboard.press("u")
         page.wait_for_selector("[data-qol=modal-confirm]")
