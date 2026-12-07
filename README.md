@@ -21,6 +21,11 @@ cluster through the console's own `/api/kubernetes` proxy, so it has exactly you
 | **Quick-action ring**: clicking a node fans out four round buttons above it, drawn above every other node: ↻ **Restart rollout** (asks first), ⇅ **Scale** (a number field right there: type, Enter, done; no confirm), **ConfigMap** (opens the editor; a picker if the workload mounts several; disabled if none), ⧉ **Copy name**. Captions on hover, keyboard-operable, Esc closes it; it follows the node when dragged and never deselects it. | Topology → graph view |
 | **ConfigMap editor**: ConfigMaps open inside the side panel as an editable code view (tab per key, line numbers, changed lines marked, Tab indents) with **Save** / **Revert** underneath (Ctrl+S saves). Below, **Changes** lists a VS Code-style red/green diff for every save made here and every change noticed on the server while it is open, newest first, each with **Restore before**. If someone else saves meanwhile, a banner says so before you overwrite. History is kept in the browser (ConfigMaps have none). | Topology → graph view, side panel |
 | **Pod shape**: circle (default), hexagon or square, picked in the toolbar popup; selection/hover styling and the search halo follow the shape. | Topology → graph view |
+| **Turn off / on (toggle)**: scales a workload to 0 and remembers its count in a `qol.ocp/paused-replicas` annotation; the node greys out with an "off · 14" pill and toggling again restores the 14. Ring button, side-panel button or **T**, always confirmed. | Topology → graph view |
+| **Single-key shortcuts** (select a node first): **/** search (Enter jumps), **R** restart (confirm bar: Enter yes / Esc no), **E** edit the pod count right on the node (Enter / Esc), **T** turn off/on, **C** ConfigMap. Ignored while typing in a field; can be switched off in the popup. | Topology → graph view |
+| **Multi-select**: Ctrl/⌘+click nodes to select several; Ctrl+click an application group selects all its workloads (again: unselects them). A bar offers −1 / +1 (also ↑ ↓ + −), "set all to", Toggle (T, one confirmation listing each) and Clear (Esc); E jumps to "set all", R restarts them all. A plain click on the graph clears it. | Topology → graph view |
+| **Dead pod logs**: when the pod you are watching is deleted or its container crashes, the log stays as it was and a footer offers **Reload dead pod** (moves to the replacement / restarted container). | Topology side panel, logs window |
+| **Application group colors**: each group (`app.kubernetes.io/part-of`) gets its own pastel color from a hash of its name, kept at least ~40° of hue apart from the others. Click a group to recolor it (a row of 12 dots at the bottom of its side panel, **Auto** to reset); recolors are saved per group name and listed in the popup. Toggle in the popup. | Topology → graph view |
 | **Topology search jumps to matches**: **Ctrl+F** jumps into "Find by name", which also matches **pod names** (a pod focuses its workload's node). Workload matches appear instantly; pod names come from a small metadata-only index loaded when the field gets focus (cached 30 s). The current match is centred and gets a gold halo; with several matches use **‹ n / N ›** next to the field or **←/→** (cursor at the end). Enter opens the match and ends the search, Esc clears it; clicking out hides the results until you come back to the field. | Topology → graph view |
 | **Dark theme**: follows the console theme (User Preferences → Theme, or System default) | everywhere |
 
@@ -44,7 +49,7 @@ Chrome / Chromium / Edge (Manifest V3, Chrome 110+):
 ## Test
 
 `test/e2e.py` drives real Chromium (Selenium, the extension loaded unpacked) against a console and checks every
-feature, verifying effects through the API, plus 4.5:1 text-contrast checks (162 checks per theme, light and dark).
+feature, verifying effects through the API, plus 4.5:1 text-contrast checks (173 checks per theme, light and dark).
 
 It runs against the mock console in `mock/`: a real OpenShift 4.16 console image backed by a plain kube-apiserver,
 etcd and a fake kubelet, seeded with the `demo-shop` workloads from `mock/workloads.yaml`
@@ -55,6 +60,19 @@ mock/up.sh
 docker build -t qol-chrome-test test/
 docker run --rm --network host --shm-size 1g -v $PWD:/ext:ro -v $PWD/test/out:/out \
   qol-chrome-test python3 /ext/test/e2e.py http://<console-host>:9000 /ext /out [light|dark]
+```
+
+`test/playwright/` is a Playwright (pytest) suite for UI/UX and robustness: every page loads without errors
+or sideways scrolling, labels and group boxes never overlap at 1280/1600/1920 widths, the ring opens fast, stays
+on-screen, follows zoom/drag and is reachable with Tab, rapid node switching leaves exactly one ring/terminal,
+Esc peels one layer at a time, the scale field rejects bad input, the logs window doesn't leak sockets, unsaved
+ConfigMap edits aren't dropped silently, search latency, idle DOM churn, long frames, group colors, and the popup
+(61 tests per theme):
+
+```sh
+docker run --rm --network host --shm-size 1g -v $PWD:/ext:ro -v $PWD/test/out:/out \
+  -e QOL_BASE=http://<console-host>:9000 -e QOL_THEME=light -w /ext/test/playwright \
+  qol-chrome-test python3 -m pytest -q
 ```
 
 The run scales `storefront-frontend` and edits/restores one ConfigMap key; it leaves the cluster as it found it

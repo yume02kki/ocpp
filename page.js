@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.2.0' };
+  window.__ocpQol = { version: '1.4.0' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -250,6 +250,39 @@
     if (!w.model || !w.model.scalable) throw new Error(`${w.kind} ${w.name} cannot be scaled`);
     await api('PATCH', `${objPath(w.model, w.ns, w.name)}/scale`, { spec: { replicas } }, 'application/merge-patch+json');
     return `scaled ${w.kind} ${w.name} to ${replicas}`;
+  }
+  // Toggle (pause / resume): scale to 0 but remember the count on the workload itself, so
+  // the node shows as "off · 14" for everyone and toggling again brings the 14 back.
+  const OFF_ANN = 'qol.ocp/paused-replicas';
+  function pausedReplicas(obj) {
+    const v = obj && obj.metadata && obj.metadata.annotations && obj.metadata.annotations[OFF_ANN];
+    const n = parseInt(v, 10);
+    return Number.isInteger(n) && n > 0 && ((obj.spec && obj.spec.replicas) ?? 1) === 0 ? n : null;
+  }
+  async function toggleWorkload(w) {
+    const path = objPath(w.model, w.ns, w.name);
+    const cur = await api('GET', path);
+    const saved = pausedReplicas(cur);
+    if (saved != null) {
+      await api('PATCH', path, { metadata: { annotations: { [OFF_ANN]: null } }, spec: { replicas: saved } }, 'application/merge-patch+json');
+      return `turned ${w.kind} ${w.name} back on (${saved} pod${saved === 1 ? '' : 's'})`;
+    }
+    const n = (cur.spec && cur.spec.replicas) ?? 1;
+    if (!n) throw new Error('it is already at 0 pods');
+    await api('PATCH', path, { metadata: { annotations: { [OFF_ANN]: String(n) } }, spec: { replicas: 0 } }, 'application/merge-patch+json');
+    return `turned ${w.kind} ${w.name} off (was ${n} pod${n === 1 ? '' : 's'})`;
+  }
+  async function doToggle(w, obj, after) {
+    if (!w.model || !w.model.scalable) return toast(`${w.kind} ${w.name} cannot be scaled`, 'warning');
+    if (!obj) { try { obj = await api('GET', objPath(w.model, w.ns, w.name)); } catch (e) { return toast(e.message, 'error'); } }
+    const saved = pausedReplicas(obj), n = (obj.spec && obj.spec.replicas) ?? 1;
+    if (saved == null && !n) return toast(`${w.name} is already at 0 pods`, 'warning');
+    const ok = await modal(saved != null
+      ? { title: `Turn ${w.name} on?`, confirmLabel: `Turn on (${saved} pods)`, body: el('div', {}, `Scales 0 → ${saved} pods, the count it had when it was turned off.`) }
+      : { title: `Turn ${w.name} off?`, confirmLabel: 'Turn off', danger: true, body: el('div', {}, `Scales ${n} → 0 pods and remembers ${n}. Toggle again (T) to bring all ${n} back.`) });
+    if (!ok) return;
+    try { toast(await toggleWorkload(w), 'success'); } catch (e) { toast(`Toggle ${w.name} failed: ${e.message}`, 'error'); }
+    topoKey = ''; schedule(); refreshSoon(); if (after) after();
   }
   async function workloadReplicas(w) {
     if (!w.model || !w.model.scalable) return null;
@@ -507,7 +540,7 @@
         btn([ico('restart'), 'Restart rollout'], 'Rolling restart of the owning workload(s) (Deployment/StatefulSet/DaemonSet/DeploymentConfig). Bare pods / ReplicaSets: pods are deleted and recreated.', () => doRestart(ctx), { 'data-qol': 'restart' }),
         btn([ico('power'), 'Scale to 0'], 'Scale the owning workload(s) to zero replicas', () => doScale(ctx, 0), { class: 'qol-btn qol-btn--danger', 'data-qol': 'scale-zero' }),
         el('span', { class: 'qol-hotbar__scale' }, 'Scale to', n,
-          btn('Set', 'Scale the owning workload(s) to this many replicas', () => doScale(ctx, parseInt(n.value, 10)), { 'data-qol': 'scale-set' })),
+          btn('Set', 'Scale the owning workload(s) to this many replicas', () => doScale(ctx, parseCount(n.value)), { 'data-qol': 'scale-set' })),
         btn([ico('logs'), 'Combined logs'], 'Stream logs of all pods of the owning workload(s) in one view', () => openLogsForWorkloads(ctx), { 'data-qol': 'combined-logs' }),
         btn([ico('trash'), 'Delete pod'], 'Delete the selected pod(s) (they get recreated by their controller)', () => doDeletePods(ctx), { 'data-qol': 'delete-pods' }),
         btn([ico('copy'), 'Copy'], 'Copy pod name(s)', () => copyText(t.pods.map((p) => p.name).join('\n')), { 'data-qol': 'copy-names' }),
@@ -673,22 +706,24 @@
     const scalable = !!(w.model && w.model.scalable);
     for (const old of card.querySelectorAll('.qol-term')) old.__dispose && old.__dispose();
     card.textContent = '';
-    card.append(
+    card.append(...[ // (native append would print a null as text)
       el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Routes')),
       routeList,
       el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Actions'),
-        el('span', { class: 'qol-muted', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : '')),
+        el('span', { class: 'qol-muted', 'data-qol': 'topo-workload', title: `${w.kind} ${w.name}` }, pausedReplicas(obj) != null ? `off · ${pausedReplicas(obj)} saved` : replicas != null ? `${replicas} replica${replicas === 1 ? '' : 's'}` : '')),
       el('div', { class: 'qol-topo__actions' },
         btn('restart', 'Restart rollout', 'Rolling restart', () => doRestart(ctx), { 'data-qol': 'topo-restart' }),
         btn('logs', 'All pod logs', 'Stream all pods of this workload in the bottom panel', () => openLogsForWorkloads(ctx), { 'data-qol': 'topo-logs' }),
-        btn('power', 'Scale to 0', scalable ? 'Scale to zero replicas' : 'Not scalable', () => doScale(ctx, 0), { class: 'qol-btn qol-btn--sm qol-btn--danger', disabled: !scalable, 'data-qol': 'topo-scale-zero' })),
+        pausedReplicas(obj) != null
+          ? btn('power', `Turn on (${pausedReplicas(obj)})`, `Back to ${pausedReplicas(obj)} pods (T)`, () => doToggle(w, null, refresh), { class: 'qol-btn qol-btn--sm qol-btn--primary', 'data-qol': 'topo-toggle' })
+          : btn('power', 'Turn off', scalable ? 'Scale to 0 and remember the count, toggle again to restore it (T)' : 'Not scalable', () => doToggle(w, null, refresh), { class: 'qol-btn qol-btn--sm qol-btn--danger', disabled: !scalable || !replicas, 'data-qol': 'topo-toggle' })),
       cms.length ? el('div', { class: 'qol-topo__cms' }, el('span', { class: 'qol-muted' }, 'ConfigMaps:'),
         cms.map((cm) => el('a', { class: 'qol-chip', href: BASE + `k8s/ns/${w.ns}/configmaps/${cm.name}`, title: cm.how.join(', '), 'data-qol': 'topo-cm',
           onclick: (e) => { e.preventDefault(); openCmEditor(w.ns, cm.name, w.name); } }, cm.name))) : null,
       el('div', { class: 'qol-topo__head qol-topo__head--logs' }, el('h2', { class: 'qol-topo__title' }, 'Logs'),
         el('button', { class: 'qol-btn qol-btn--sm qol-btn--ghost', type: 'button', title: 'Open a large log view with every pod', 'data-qol': 'term-expand',
           onclick: (e) => { const t = e.currentTarget.closest('.qol-topo').querySelector('.qol-term'); logModal(w, t && t.__pod && t.__pod()); } }, ico('expand'), 'Expand')),
-      podTerminal(w, { selectPod: sel.model.kind === 'Pod' ? sel.name : null }));
+      podTerminal(w, { selectPod: sel.model.kind === 'Pod' ? sel.name : null })].filter(Boolean));
   }
 
   // "storefront-frontend-8686847d5b-4cj5j" → "…4cj5j" style short tab names (owner prefix dropped)
@@ -728,6 +763,12 @@
     const cSel = el('select', { class: 'qol-term__select', 'aria-label': 'Container', 'data-qol': 'term-container', hidden: true });
     const out = el('div', { class: 'qol-term__out', role: 'log', tabindex: '0', 'aria-label': 'Pod log (←/→ switch pod)', 'data-qol': 'term-out' });
     const jump = el('button', { class: 'qol-term__jump', type: 'button', hidden: true, onclick: () => { st.follow = true; scrollEnd(); jump.hidden = true; }, 'data-qol': 'term-jump' }, '↓ newest');
+    // When the pod being watched dies (deleted/replaced, or its container crashes and restarts)
+    // the log is frozen as it was and this footer offers to move on, instead of clearing it.
+    const footTxt = el('span', { class: 'qol-term__foot-txt', 'data-qol': 'term-dead-text' });
+    const foot = el('div', { class: 'qol-term__foot', role: 'status', hidden: true, 'data-qol': 'term-dead' },
+      el('span', { class: 'qol-term__foot-dot', 'aria-hidden': 'true' }), footTxt,
+      el('button', { class: 'qol-term__reload', type: 'button', onclick: () => reload(), 'data-qol': 'term-reload' }, ico('restart'), 'Reload dead pod'));
     // compact (side panel): read-only, just who is streaming. full (logs window): pod tabs,
     // container picker, filter, follow / wrap, download.
     const tabs = el('div', { class: 'qol-term__tabs', role: 'tablist', 'aria-label': 'Pods', 'data-qol': 'term-tabs' });
@@ -742,7 +783,8 @@
           el('button', { class: 'qol-term__btn qol-term__btn--text', type: 'button', onclick: download, 'data-qol': 'term-download', title: 'Download this pod\'s log' }, ico('download'), 'Download'))
         : el('header', { class: 'qol-term__bar' }, el('span', { class: 'qol-term__who' }, dot, podName, posTxt),
           el('span', { class: 'qol-term__spacer' }), el('span', { class: 'qol-term__hint', 'aria-hidden': 'true' }, '←/→')),
-      el('div', { class: 'qol-term__body' }, out, jump));
+      el('div', { class: 'qol-term__body' }, out, jump),
+      foot);
     if (full) { root.querySelector('.qol-term__who') || tabs.before(el('span', { class: 'qol-term__who' }, dot)); }
     let matcher = null;
     const lineText = (n) => n.textContent;
@@ -750,7 +792,7 @@
     filter.addEventListener('input', () => {
       const q = filter.value.trim();
       const rx = /^\/(.+)\/([a-z]*)$/.exec(q);
-      try { matcher = !q ? null : rx ? ((r) => (t) => r.test(t))(new RegExp(rx[1], rx[2])) : ((l) => (t) => t.toLowerCase().includes(l))(q.toLowerCase()); filter.classList.remove('is-bad'); }
+      try { matcher = !q ? null : rx ? ((r) => (t) => r.test(t))(new RegExp(rx[1], rx[2].replace(/[gy]/g, ''))) /* g/y make .test() stateful */ : ((l) => (t) => t.toLowerCase().includes(l))(q.toLowerCase()); filter.classList.remove('is-bad'); }
       catch (e) { matcher = null; filter.classList.add('is-bad'); }
       for (const n of out.children) applyFilter(n);
       scrollEnd();
@@ -776,10 +818,48 @@
     const cur = () => st.pods[st.idx];
     function setLive(s, err) {
       st.live = s === 'live';
-      dot.className = `qol-term__dot${s === 'live' ? ' is-live' : s === 'ended' ? ' is-ended' : ''}`;
-      dot.title = s === 'live' ? 'streaming' : s === 'ended' ? 'stream ended' : 'connecting';
+      dot.className = `qol-term__dot${s === 'live' ? ' is-live' : s === 'ended' ? ' is-ended' : s === 'dead' ? ' is-dead' : ''}`;
+      dot.title = s === 'live' ? 'streaming' : s === 'ended' ? 'stream ended' : s === 'dead' ? 'pod died: log frozen' : 'connecting';
       if (err) line(`— ${err}`, true);
-      if (s === 'ended' && !st.dead && root.isConnected) setTimeout(() => { if (!st.dead && !st.live && root.isConnected) connect(true); }, 4000);
+      // the stream ending often means the container just died: check the pod before resuming
+      if (s === 'ended' && !st.dead && root.isConnected) setTimeout(async () => {
+        if (st.dead || st.live || st.frozen || !root.isConnected) return;
+        await loadPods(false);
+        if (!st.dead && !st.live && !st.frozen && root.isConnected) connect(true);
+      }, 1500);
+    }
+    const byName = (a, b) => a.metadata.name.localeCompare(b.metadata.name);
+    const restartsOf = (p, c) => ((p && p.status && p.status.containerStatuses) || []).filter((x) => !c || x.name === c).reduce((n, x) => n + (x.restartCount || 0), 0);
+    function freeze(pod, pods, kind) {
+      if (st.stream) { st.stream.stop(); st.stream = null; }
+      const cs = ((pod.status && pod.status.containerStatuses) || []).find((x) => !st.container || x.name === st.container);
+      const term = cs && ((cs.lastState && cs.lastState.terminated) || (cs.state && cs.state.terminated));
+      const why = kind === 'gone' ? 'was deleted'
+        : term ? `${term.reason === 'Completed' ? 'exited' : 'crashed'} (${[term.reason, term.exitCode != null ? `exit ${term.exitCode}` : ''].filter(Boolean).join(', ')})` : 'restarted';
+      st.frozen = { pod, kind, known: new Set(st.pods.map((p) => p.metadata.name)) };
+      st.pods = kind === 'gone' ? [...pods.filter((p) => p.metadata.name !== pod.metadata.name), pod].sort(byName) : pods;
+      st.idx = Math.max(0, st.pods.findIndex((p) => p.metadata.name === pod.metadata.name));
+      render();
+      setLive('dead');
+      footTxt.textContent = `${podSuffix(pod.metadata.name, w.name)} ${why} at ${new Date().toTimeString().slice(0, 8)}. Log kept as it was.`;
+      footTxt.title = pod.metadata.name;
+      foot.hidden = false;
+    }
+    async function reload() {
+      const f = st.frozen; if (!f) return;
+      st.frozen = null; foot.hidden = true;
+      if (f.kind === 'gone') {
+        let pods;
+        try { pods = (await podsOfWorkload(w)).filter((p) => !p.metadata.deletionTimestamp).sort(byName); } catch (e) { pods = st.pods.filter((p) => p !== f.pod); }
+        st.pods = pods;
+        let i = pods.findIndex((p) => !f.known.has(p.metadata.name)); // its replacement
+        if (i < 0) i = Math.max(0, pods.findIndex((p) => p.status && p.status.phase === 'Running'));
+        st.idx = Math.max(0, i);
+        render();
+        if (!pods.length) { out.textContent = ''; line('— no pods running', true); return; }
+        termPick.set(key, cur().metadata.name);
+      }
+      connect();
     }
     const TS = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\s(.*)$/;
     let lastTs = null;
@@ -798,7 +878,12 @@
     }
     function connect(resume) {
       if (st.stream) st.stream.stop();
+      if (st.frozen) { // moving to another pod: drop the dead one's tab
+        const g = st.frozen, keep = cur(); st.frozen = null; foot.hidden = true;
+        if (g.kind === 'gone' && keep !== g.pod) { st.pods = st.pods.filter((x) => x !== g.pod); st.idx = Math.max(0, st.pods.indexOf(keep)); render(); }
+      }
       const p = cur(); if (!p) return;
+      st.restarts = restartsOf(p, st.container);
       if (!resume) { out.textContent = ''; st.count = 0; lastTs = null; st.follow = true; jump.hidden = true; followBox.checked = true; }
       out.dataset.pod = p.metadata.name;
       setLive('connecting');
@@ -812,7 +897,7 @@
       posTxt.textContent = st.pods.length > 1 ? `${st.idx + 1}/${st.pods.length}` : '';
       if (full) {
         tabs.textContent = '';
-        st.pods.forEach((q, i) => tabs.append(el('button', { class: `qol-term__tab${i === st.idx ? ' is-on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(i === st.idx),
+        st.pods.forEach((q, i) => tabs.append(el('button', { class: `qol-term__tab${i === st.idx ? ' is-on' : ''}${st.frozen && st.frozen.pod === q ? ' is-dead' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(i === st.idx),
           title: q.metadata.name, 'data-qol': 'term-tab', onclick: () => { if (i !== st.idx) { st.idx = i; termPick.set(key, cur().metadata.name); render(); connect(); } } },
         el('bdi', {}, podSuffix(q.metadata.name, w.name)))));
       }
@@ -832,8 +917,19 @@
       if (!root.isConnected && !first) return dispose();
       let pods;
       try { pods = (await podsOfWorkload(w)).filter((p) => !p.metadata.deletionTimestamp); } catch (e) { if (first) line(`— ${e.message}`, true); return; }
-      pods.sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
-      const was = cur() && cur().metadata.name;
+      pods.sort(byName);
+      const prev = cur(), was = prev && prev.metadata.name;
+      if (st.frozen) { // keep showing the dead pod; only refresh the other tabs
+        const g = st.frozen.pod;
+        st.pods = st.frozen.kind === 'gone' ? [...pods.filter((p) => p.metadata.name !== g.metadata.name), g].sort(byName) : pods;
+        st.idx = Math.max(0, st.pods.findIndex((p) => p.metadata.name === g.metadata.name));
+        return render();
+      }
+      if (!first && was && st.stream) {
+        const now = pods.find((p) => p.metadata.name === was);
+        if (!now) return freeze(prev, pods, 'gone');
+        if (restartsOf(now, st.container) > st.restarts) return freeze(now, pods, 'restarted');
+      }
       st.pods = pods;
       const want = (first && selectPod) || was || termPick.get(key);
       let i = pods.findIndex((p) => p.metadata.name === want);
@@ -965,6 +1061,32 @@
 
   // Pod count (console "Display options → Pod count"): drop the "pods" / "Scaled to 0"
   // subtext and show just the number, large, in the middle of the donut.
+  // Nodes turned off with Toggle: greyed body + "off" pill; the count shows the saved number.
+  function applyOffNodes() {
+    for (const g of realNodes()) {
+      if (g.getAttribute('data-type') !== 'workload') continue;
+      const info = nodeWorkload(g), saved = info ? pausedReplicas(info.obj) : null;
+      const want = saved != null ? String(saved) : null;
+      if (g.getAttribute('data-qol-off') !== want) { if (want) g.setAttribute('data-qol-off', want); else g.removeAttribute('data-qol-off'); }
+      const body = g.querySelector(':scope > g[data-test-id] g[data-test-id="base-node-handler"]') || g.querySelector('g[data-test-id="base-node-handler"]');
+      let pill = g.querySelector('.qol-off');
+      if (!want || !body) { if (pill) pill.remove(); continue; }
+      const bg = g.querySelector('.pf-topology__node__background');
+      const { cx, cy, r } = bg ? bodyGeom(bg) : { cx: 52, cy: 52, r: 51 };
+      const label = `off · ${saved}`;
+      if (!pill || pill.getAttribute('data-label') !== label) {
+        if (pill) pill.remove();
+        const w = 18 + label.length * 6.6;
+        pill = svgEl('g', { class: 'qol-off', 'data-qol': 'node-off', role: 'img', 'aria-label': `Turned off, ${saved} pods saved`, 'data-label': label },
+          svgEl('rect', { class: 'qol-off__bg', x: -w / 2, y: -10, width: w, height: 20, rx: 10 }),
+          svgEl('svg', { x: -w / 2 + 6, y: -6, width: 12, height: 12, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svgEl('path', { d: ICONS.power, fill: 'currentColor' })),
+          svgEl('text', { class: 'qol-off__text', x: 7, y: 0, dy: '0.35em', 'text-anchor': 'middle' }, label));
+        body.parentNode.append(pill);
+      }
+      const tr = `translate(${cx.toFixed(1)}, ${(cy + r * 0.62).toFixed(1)})`;
+      if (pill.getAttribute('transform') !== tr) pill.setAttribute('transform', tr);
+    }
+  }
   function applyPodCounts() {
     for (const t of document.querySelectorAll('g[data-kind="node"] text.pod-ring__center-text')) {
       const raw = t.textContent.trim();
@@ -977,8 +1099,10 @@
         t.after(mine);
       }
       setAttr(mine, 'x', parseFloat(t.getAttribute('x')) || 52); setAttr(mine, 'y', 52);
-      if (mine.textContent !== n) mine.textContent = n;
-      mine.classList.toggle('is-zero', n === '0');
+      const off = t.closest('g[data-qol-off]'), shown = off ? off.getAttribute('data-qol-off') : n;
+      if (mine.textContent !== shown) mine.textContent = shown;
+      mine.classList.toggle('is-zero', n === '0' && !off);
+      mine.classList.toggle('is-off', !!off);
       if (mine.getAttribute('aria-label') !== raw) mine.setAttribute('aria-label', raw);
       if (!t.hasAttribute('data-qol-hidden')) t.setAttribute('data-qol-hidden', '');
     }
@@ -1161,6 +1285,86 @@
     const pane = r.parentNode; r.remove(); pane && pane.classList.remove('qol-has-cmed');
   }
 
+  // ─────────────────────────── application group colours ──────────────────────
+  // Each application group (app.kubernetes.io/part-of) gets a pastel hue from a hash of its
+  // name; hues that land too close to one already used are nudged apart. Colours are OKLCH,
+  // so equal hue steps look equally different. Recoloured groups are saved (extension
+  // storage, by group name) and win over the hash.
+  const hashStr = (s) => { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+  function assignHues(names, overrides) {
+    const out = {}; const taken = [];
+    for (const n of names) if (Number.isFinite(overrides[n])) { out[n] = overrides[n]; taken.push(out[n]); }
+    const autos = names.filter((n) => out[n] == null).sort();
+    const minGap = Math.min(42, 330 / Math.max(1, names.length));
+    for (const n of autos) {
+      const base = hashStr(n) % 360; let best = base, bestGap = -1;
+      for (let k = 0; k <= 72; k++) {
+        const h = (((base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 5) % 360) + 360) % 360;
+        const gap = taken.length ? Math.min(...taken.map((t) => hueDist(t, h))) : 360;
+        if (gap >= minGap) { best = h; break; }
+        if (gap > bestGap) { best = h; bestGap = gap; }
+      }
+      out[n] = best; taken.push(best);
+    }
+    return out;
+  }
+  const groupName = (g) => (g.getAttribute('data-id') || '').replace(/^group:/, '');
+  let groupHues = {}, groupSig = '';
+  function applyGroupColors() {
+    const gs = [...document.querySelectorAll('g[data-kind="node"][data-type="part-of"]')];
+    if (S.groupColors === false) {
+      for (const g of gs) if (g.hasAttribute('data-qol-hue')) { g.removeAttribute('data-qol-hue'); g.style.removeProperty('--qol-hue'); }
+      return;
+    }
+    const names = [...new Set(gs.map(groupName))].filter(Boolean).sort();
+    const sig = names.join('|') + JSON.stringify(S.groupHues || {});
+    if (sig !== groupSig) { groupHues = assignHues(names, S.groupHues || {}); groupSig = sig; }
+    for (const g of gs) {
+      const h = groupHues[groupName(g)]; if (h == null) continue;
+      const v = String(Math.round(h));
+      if (g.getAttribute('data-qol-hue') !== v) { g.setAttribute('data-qol-hue', v); g.style.setProperty('--qol-hue', v); }
+    }
+  }
+  // persist through the content script (it validates and writes extension storage)
+  function saveGroupHue(name, hue) {
+    const next = { ...(S.groupHues || {}) };
+    if (hue == null) delete next[name]; else next[name] = Math.round(((hue % 360) + 360) % 360);
+    S.groupHues = next; groupSig = '';
+    document.dispatchEvent(new CustomEvent('ocp-qol-save', { detail: JSON.stringify({ groupHues: next }) }));
+    applyGroupColors(); decorateGroupCard(true);
+  }
+  const SWATCHES = Array.from({ length: 12 }, (_, i) => i * 30 + 15);
+  // Minimal colour row at the bottom of a group's side panel: "Color", 12 pastel dots, and
+  // "Auto" (only when a custom colour is saved). Clicking a dot saves it straight away.
+  function decorateGroupCard(force) {
+    const pane = document.querySelector('[data-test="topology-sidepane"]');
+    const id = selectedNodeId();
+    const existing = document.querySelector('.qol-gcolor');
+    const scroller = pane && pane.querySelector('.overview__sidebar-pane');
+    if (!scroller || !id.startsWith('group:') || S.groupColors === false || !/\/topology\//.test(location.pathname)) { if (existing) existing.remove(); return; }
+    const name = id.slice(6);
+    const hue = groupHues[name] ?? hashStr(name) % 360;
+    const custom = Number.isFinite((S.groupHues || {})[name]);
+    const sig = `${name}|${hue}|${custom}`;
+    if (existing && !force && existing.dataset.sig === sig && existing.parentNode === scroller) {
+      if (scroller.lastElementChild !== existing) scroller.append(existing); // keep it last when React adds content
+      return;
+    }
+    if (existing) existing.remove();
+    // the dot nearest to the current hue is marked, so an automatic colour shows as selected too
+    const near = SWATCHES.reduce((best, h) => (hueDist(h, hue) < hueDist(best, hue) ? h : best), SWATCHES[0]);
+    const row = el('div', { class: 'qol-gcolor', role: 'radiogroup', 'aria-label': `Color of group ${name}`, 'data-qol': 'gcolor', dataset: { sig }, style: `--qol-hue:${hue}` },
+      el('span', { class: 'qol-gcolor__label' }, 'Color'),
+      el('span', { class: 'qol-gcolor__dots' },
+        SWATCHES.map((h) => el('button', { class: `qol-gcolor__sw${h === near ? ' is-on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(h === near),
+          'aria-label': `Hue ${h}`, title: `Hue ${h}`, style: `--qol-hue:${h}`, 'data-qol': 'gcolor-swatch', onclick: () => saveGroupHue(name, h) }))),
+      custom
+        ? el('button', { class: 'qol-gcolor__auto', type: 'button', title: 'Back to the color picked from the name', 'data-qol': 'gcolor-auto', onclick: () => saveGroupHue(name, null) }, 'Auto')
+        : el('span', { class: 'qol-gcolor__hint', title: 'Picked from the group name' }, 'auto'));
+    scroller.append(row);
+  }
+
   // Quick-action ring: clicking a node (= selecting it) fans out round buttons above it:
   // restart rollout, open ConfigMap, copy name. Esc or clicking elsewhere closes it.
   function nodeWorkload(nodeG) {
@@ -1213,32 +1417,49 @@
     pop.querySelector('button').focus();
     const off = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !pop.contains(e.target)) { if (e.type === 'keydown') e.stopPropagation(); closePopover(); } };
     pop.__off = off;
-    setTimeout(() => { document.addEventListener('pointerdown', off, true); document.addEventListener('keydown', off, true); });
+    document.addEventListener('keydown', off, true); // keys at once; the opening click must not count as "outside"
+    setTimeout(() => document.addEventListener('pointerdown', off, true));
   }
   // Scale in one go: number field next to the ring button, Enter applies (no confirm).
+  // A replica count typed by hand: digits only (no "", "abc", "1.5", "-1", "1e3").
+  const parseCount = (v) => (/^\s*\d{1,6}\s*$/.test(String(v)) ? parseInt(v, 10) : NaN);
   function scalePopover(anchor, w, current) {
     closePopover();
     const box = anchor.getBoundingClientRect();
-    const input = el('input', { class: 'qol-pop__num', type: 'number', min: '0', step: '1', value: String(current ?? 1), 'aria-label': `Pods for ${w.name}`, 'data-qol': 'ring-scale-input' });
+    const input = el('input', { class: 'qol-pop__num', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', value: String(current ?? 1), 'aria-label': `Pods for ${w.name}`, 'data-qol': 'ring-scale-input' });
+    const hint = el('div', { class: 'qol-pop__hint', 'aria-live': 'polite', 'data-qol': 'ring-scale-hint' });
+    let armed = NaN; // a big jump needs a second Enter (inline, no dialog)
+    const bad = (msg) => { input.classList.add('is-bad'); hint.textContent = msg; input.focus(); };
     const apply = async () => {
-      const n = Number(input.value);
-      if (!Number.isInteger(n) || n < 0) { input.classList.add('is-bad'); input.focus(); return; }
+      const n = parseCount(input.value);
+      if (!Number.isInteger(n)) return bad('Whole number of pods, 0 or more');
+      const cur = Number.isInteger(current) ? current : 0;
+      if (n > 50 && n > cur * 5 && armed !== n) { armed = n; input.classList.add('is-warn'); hint.textContent = `${cur} → ${n} pods. Enter again to scale.`; return; }
       closePopover();
       try { toast(await scaleWorkload(w, n), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
       topoKey = ''; schedule();
     };
     const pop = el('div', { class: 'qol-pop qol-pop--scale', role: 'dialog', 'aria-label': `Scale ${w.name}`, 'data-qol': 'ring-scale-pop' },
-      el('label', { class: 'qol-pop__lbl' }, 'Pods', input),
-      el('button', { class: 'qol-btn qol-btn--primary qol-btn--sm', type: 'button', onclick: apply, 'data-qol': 'ring-scale-apply' }, '↵ Enter'));
+      el('div', { class: 'qol-pop__row' },
+        el('label', { class: 'qol-pop__lbl' }, 'Pods', input),
+        el('button', { class: 'qol-btn qol-btn--primary qol-btn--sm', type: 'button', onclick: apply, 'data-qol': 'ring-scale-apply' }, '↵ Enter')),
+      hint);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
-    input.addEventListener('input', () => input.classList.remove('is-bad'));
+    input.addEventListener('input', () => { input.classList.remove('is-bad', 'is-warn'); hint.textContent = ''; armed = NaN; });
+    // ↑/↓ step the count like a number field
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault(); const n = parseCount(input.value);
+      input.value = String(Math.max(0, (Number.isInteger(n) ? n : 0) + (e.key === 'ArrowUp' ? 1 : -1))); input.dispatchEvent(new Event('input'));
+    });
     document.body.append(pop);
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     Object.assign(pop.style, { left: `${Math.max(8, Math.min(innerWidth - pw - 8, box.left + box.width / 2 - pw / 2))}px`, top: `${Math.max(8, box.top - ph - 8)}px` });
     input.focus(); input.select();
     const off = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !pop.contains(e.target)) { if (e.type === 'keydown') e.stopPropagation(); closePopover(); } };
     pop.__off = off;
-    setTimeout(() => { document.addEventListener('pointerdown', off, true); document.addEventListener('keydown', off, true); });
+    document.addEventListener('keydown', off, true); // keys at once; the opening click must not count as "outside"
+    setTimeout(() => document.addEventListener('pointerdown', off, true));
   }
   function closePopover() {
     const p = document.querySelector('.qol-pop'); if (!p) return;
@@ -1265,14 +1486,18 @@
     }
     const dist = reach + RING_R + 6;
     const ring = svgEl('g', { class: 'qol-ring', 'data-qol': 'ring', 'data-name': info.name, role: 'toolbar', 'aria-label': `Quick actions for ${info.name}` });
+    const saved = pausedReplicas(info.obj), scalable = !!(w.model && w.model.scalable);
+    const k = S.vimKeys !== false ? (key) => ` (${key})` : () => '';
     ring.append(
-      ringButton({ icon: 'restart', label: 'Restart rollout', testId: 'ring-restart', angle: -160, dist, cx, cy,
+      ringButton({ icon: 'restart', label: `Restart rollout${k('R')}`, testId: 'ring-restart', angle: -168, dist, cx, cy,
         onAct: () => doRestart({ t: { mode: 'topology', pods: [] }, pods: [], workloads: [w], refresh: () => { topoKey = ''; schedule(); } }) }),
-      ringButton({ icon: 'scale', label: 'Scale…', testId: 'ring-scale', angle: -113, dist, cx, cy, disabled: !(w.model && w.model.scalable),
+      ringButton({ icon: 'scale', label: `Scale…${k('E')}`, testId: 'ring-scale', angle: -129, dist, cx, cy, disabled: !scalable,
         onAct: (b) => scalePopover(b, w, replicas) }),
-      ringButton({ icon: 'configmap', label: cms.length > 1 ? `ConfigMaps (${cms.length})` : cms.length ? `ConfigMap ${cms[0].name}` : 'No ConfigMaps', testId: 'ring-cm', angle: -67, dist, cx, cy, disabled: !cms.length,
+      ringButton({ icon: 'power', label: `${saved != null ? `Turn on (${saved} pods)` : 'Turn off'}${k('T')}`, testId: 'ring-toggle', angle: -90, dist, cx, cy, disabled: !scalable || (saved == null && !replicas),
+        onAct: () => doToggle(w, null) }),
+      ringButton({ icon: 'configmap', label: `${cms.length > 1 ? `ConfigMaps (${cms.length})` : cms.length ? `ConfigMap ${cms[0].name}` : 'No ConfigMaps'}${cms.length ? k('C') : ''}`, testId: 'ring-cm', angle: -51, dist, cx, cy, disabled: !cms.length,
         onAct: (b) => (cms.length === 1 ? openCm(cms[0].name) : popover(b, cms.map((cm) => [cm.name, cm.how.join(', '), () => openCm(cm.name)]))) }),
-      ringButton({ icon: 'copy', label: 'Copy name', testId: 'ring-copy', angle: -20, dist, cx, cy, onAct: () => copyText(w.name) }));
+      ringButton({ icon: 'copy', label: 'Copy name', testId: 'ring-copy', angle: -12, dist, cx, cy, onAct: () => copyText(w.name) }));
     for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'dblclick', 'contextmenu', 'click']) ring.addEventListener(ev, (e) => e.stopPropagation());
     return ring;
   }
@@ -1321,7 +1546,8 @@
       const host = g && (g.closest('g[data-kind="graph"]') || g.parentNode.parentNode);
       if (g && host) {
         keep = host.querySelector(`:scope > .qol-ring[data-node="${CSS.escape(id)}"]`);
-        const sig = podShape();
+        const cur = nodeWorkload(g), o = cur && cur.obj;
+        const sig = `${podShape()}|${pausedReplicas(o) ?? ''}|${o && o.spec ? o.spec.replicas : ''}|${S.vimKeys !== false}`;
         if (keep && keep.dataset.shape !== sig) { keep.remove(); keep = null; }
         if (!keep) {
           const info = nodeWorkload(g);
@@ -1338,6 +1564,334 @@
     for (const r of document.querySelectorAll('.qol-ring')) if (r !== keep) r.remove();
     if (!keep) closePopover();
   }
+  // ─────────────── multi-select in topology (Ctrl/⌘ + click) ───────────────
+  // Ctrl+click a node adds/removes it; Ctrl+click an application group adds all its
+  // workloads. A bar offers −1 / +1 / set all / toggle; keys: ↑ ↓ + − (count), T (toggle),
+  // E (set all), R (restart all), Esc (clear). A plain click on the graph clears it.
+  const msel = new Map(); // node id -> true
+  let mselNs = '';
+  const nodeById = (id) => realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
+  function mselWorkloads() {
+    const out = [];
+    for (const id of msel.keys()) {
+      const g = nodeById(id), info = g && nodeWorkload(g);
+      if (info) out.push({ id, info, w: { kind: info.kind, name: info.name, ns: info.ns, model: BY_KIND[info.kind] } });
+    }
+    return out;
+  }
+  function groupMembers(groupG) {
+    const ids = new Set();
+    const m = topoModel(groupG);
+    const kids = m && typeof m.getChildren === 'function' ? m.getChildren() : [];
+    const walk = (els) => { for (const e of els || []) { if (e.getType && e.getType() === 'workload') ids.add(e.getId()); else if (e.getChildren) walk(e.getChildren()); } };
+    walk(kids);
+    if (!ids.size) { // fallback: workloads whose centre lies inside the group's box
+      const path = document.querySelector(`g[data-type="part-of"][data-id="${CSS.escape(groupG.getAttribute('data-id'))}"] path.pf-topology__group__background`);
+      const b = path && path.getBoundingClientRect();
+      if (b) for (const g of realNodes()) {
+        if (g.getAttribute('data-type') !== 'workload') continue;
+        const r = g.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (x > b.left && x < b.right && y > b.top && y < b.bottom) ids.add(g.getAttribute('data-id'));
+      }
+    }
+    return [...ids];
+  }
+  function mselChanged() { applyMultiSel(); renderMselBar(); }
+  function clearMsel() { if (!msel.size) return; msel.clear(); mselChanged(); }
+  function applyMultiSel() {
+    for (const g of document.querySelectorAll('g[data-qol-msel]')) if (!msel.has(g.getAttribute('data-id'))) { g.removeAttribute('data-qol-msel'); const h = g.querySelector('.qol-msel'); if (h) h.remove(); }
+    for (const id of msel.keys()) {
+      const g = nodeById(id); if (!g) continue;
+      if (!g.hasAttribute('data-qol-msel')) g.setAttribute('data-qol-msel', '');
+      const bg = g.querySelector('.pf-topology__node__background');
+      const { cx, cy, r } = bg ? bodyGeom(bg) : { cx: 52, cy: 52, r: 51 };
+      const shape = podShape(), R = r + 7;
+      const key = `${shape}|${cx}|${cy}|${r}`;
+      let h = g.querySelector('.qol-msel');
+      if (h && h.getAttribute('data-k') === key) continue;
+      if (h) h.remove();
+      const [tag, attrs] = shapeGeom(shape, cx, cy, R);
+      h = svgEl(tag, { ...attrs, class: 'qol-msel', 'data-k': key, 'aria-hidden': 'true' });
+      const body = g.querySelector('g[data-test-id="base-node-handler"]');
+      (body ? body.parentNode : g).prepend(h);
+    }
+  }
+  document.addEventListener('pointerdown', onMselPointer, true);
+  document.addEventListener('mousedown', onMselPointer, true);
+  document.addEventListener('click', onMselPointer, true);
+  function onMselPointer(e) {
+    if (!/\/topology\//.test(location.pathname) || e.button !== 0) return;
+    const t = e.target; if (!t || !t.closest || !t.closest('g[data-kind="graph"]') || t.closest('.qol-ring')) return;
+    const multi = e.ctrlKey || e.metaKey;
+    if (!multi) { // a plain click on the graph ends a multi-selection
+      if (e.type === 'pointerdown' && msel.size) clearMsel();
+      return;
+    }
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    if (e.type !== 'click') return; // swallow press/drag; act once on click
+    const r = route(); if (mselNs && mselNs !== r.ns) msel.clear(); mselNs = r.ns;
+    if (!msel.size) { const cur = selectedNodeId(); if (cur && nodeById(cur)) msel.set(cur, true); } // start from the node already selected
+    const node = t.closest('g[data-kind="node"]');
+    if (!node) return;
+    if (node.getAttribute('data-type') === 'part-of') {
+      const ids = groupMembers(node);
+      const all = ids.length && ids.every((id) => msel.has(id));
+      for (const id of ids) { if (all) msel.delete(id); else msel.set(id, true); } // Ctrl+click a fully selected group again: unselect it
+    } else {
+      const real = node.querySelector(':scope > g[data-test-id]') ? node : realNodes().find((x) => x.getAttribute('data-id') === node.getAttribute('data-id'));
+      if (!real || real.getAttribute('data-type') !== 'workload') return;
+      const id = real.getAttribute('data-id');
+      if (msel.has(id)) msel.delete(id); else msel.set(id, true);
+    }
+    mselChanged();
+  }
+  // the bar
+  let mselPending = 0, mselTimer = 0;
+  function renderMselBar() {
+    let bar = document.querySelector('.qol-mbar');
+    if (!msel.size || !/\/topology\//.test(location.pathname)) { if (bar) bar.remove(); return; }
+    const list = mselWorkloads();
+    const offN = list.filter((x) => pausedReplicas(x.info.obj) != null).length;
+    const total = list.reduce((n, x) => n + ((x.info.obj && x.info.obj.spec && x.info.obj.spec.replicas) || 0), 0);
+    const sig = `${list.map((x) => x.id).join(',')}|${offN}|${total}|${mselPending}`;
+    if (bar && bar.dataset.sig === sig) return;
+    const focusedSet = bar && document.activeElement && document.activeElement.matches('.qol-mbar__set');
+    const setVal = focusedSet ? document.activeElement.value : '';
+    if (!bar) { bar = el('div', { class: 'qol-mbar', role: 'toolbar', 'aria-label': 'Selected workloads', 'data-qol': 'msel-bar' }); document.body.append(bar); }
+    bar.dataset.sig = sig;
+    const set = el('input', { class: 'qol-mbar__set', type: 'text', inputmode: 'numeric', placeholder: 'set all', 'aria-label': 'Set every selected workload to this many pods', 'data-qol': 'msel-set', value: setVal });
+    set.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); const n = parseCount(set.value); if (!Number.isInteger(n)) { set.classList.add('is-bad'); return; } mselSetAll(n); set.value = ''; set.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); set.value = ''; set.blur(); }
+    });
+    set.addEventListener('input', () => set.classList.remove('is-bad'));
+    const label = mselPending ? `${mselPending > 0 ? '+' : '−'}${Math.abs(mselPending)} each…` : `${total} pod${total === 1 ? '' : 's'}${offN ? ` · ${offN} off` : ''}`;
+    bar.replaceChildren(
+      el('span', { class: 'qol-mbar__count', 'data-qol': 'msel-count' }, `${list.length} selected`),
+      el('span', { class: 'qol-mbar__meta', 'data-qol': 'msel-meta', title: list.map((x) => x.w.name).join('\n') }, label),
+      el('button', { class: 'qol-btn qol-btn--sm', type: 'button', title: 'One pod fewer each (↓ or −)', 'data-qol': 'msel-down', onclick: () => mselBump(-1) }, '−1'),
+      el('button', { class: 'qol-btn qol-btn--sm', type: 'button', title: 'One pod more each (↑ or +)', 'data-qol': 'msel-up', onclick: () => mselBump(1) }, '+1'),
+      set,
+      el('button', { class: 'qol-btn qol-btn--sm', type: 'button', title: 'Turn off the ones that are on, back on the ones that are off (T)', 'data-qol': 'msel-toggle', onclick: () => mselToggle() }, ico('power'), offN === list.length ? 'Turn on' : offN ? 'Toggle' : 'Turn off'),
+      el('button', { class: 'qol-btn qol-btn--sm qol-btn--ghost', type: 'button', title: 'Clear the selection (Esc)', 'data-qol': 'msel-clear', onclick: clearMsel }, 'Clear'));
+    if (focusedSet) { set.focus(); set.setSelectionRange(set.value.length, set.value.length); }
+    const surface = document.querySelector('.pf-topology-visualization-surface, [data-test=topology]');
+    const r = (surface || document.body).getBoundingClientRect();
+    bar.style.left = `${r.left + r.width / 2}px`; bar.style.top = `${r.bottom - 64}px`;
+  }
+  // ↑/↓ presses are gathered for a moment, then applied as one change per workload
+  function mselBump(d) {
+    mselPending += d; renderMselBar();
+    clearTimeout(mselTimer);
+    mselTimer = setTimeout(async () => {
+      const delta = mselPending; mselPending = 0;
+      if (!delta) return renderMselBar();
+      const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
+      let done = 0;
+      await Promise.all(list.map(async ({ w }) => {
+        try {
+          const cur = await workloadReplicas(w) ?? 0;
+          const n = Math.max(0, cur + delta);
+          if (n !== cur) { await scaleWorkload(w, n); done++; }
+        } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
+      }));
+      toast(`${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${done} workload${done === 1 ? '' : 's'}`, 'success', 2500);
+      topoKey = ''; schedule(); renderMselBar();
+    }, 450);
+  }
+  async function mselSetAll(n) {
+    const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
+    const cur = list.map((x) => (x.info.obj && x.info.obj.spec && x.info.obj.spec.replicas) || 0);
+    if (n > 50 && n > Math.max(...cur, 0) * 5) {
+      const ok = await modal({ title: `Scale ${list.length} workloads to ${n} pods each?`, confirmLabel: `Scale to ${n}`, body: el('div', {}, 'That is a big jump.') });
+      if (!ok) return;
+    }
+    await Promise.all(list.map(async ({ w }) => { try { await scaleWorkload(w, n); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); } }));
+    toast(`Scaled ${list.length} workload${list.length === 1 ? '' : 's'} to ${n}`, 'success', 2500);
+    topoKey = ''; schedule();
+  }
+  async function mselToggle() {
+    const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
+    const plan = list.map((x) => {
+      const saved = pausedReplicas(x.info.obj), n = (x.info.obj && x.info.obj.spec && x.info.obj.spec.replicas) || 0;
+      return { ...x, saved, n, what: saved != null ? `off → ${saved} pods` : n ? `${n} → off` : 'already at 0, skipped' };
+    });
+    const act = plan.filter((x) => x.saved != null || x.n);
+    if (!act.length) return toast('Nothing to toggle', 'info', 2500);
+    const offs = act.filter((x) => x.saved == null).length, ons = act.length - offs;
+    const ok = await modal({ title: offs && ons ? `Turn ${offs} off and ${ons} on?` : offs ? `Turn ${offs} workload${offs === 1 ? '' : 's'} off?` : `Turn ${ons} workload${ons === 1 ? '' : 's'} on?`,
+      confirmLabel: offs && ons ? 'Toggle' : offs ? 'Turn off' : 'Turn on', danger: offs > 0,
+      body: el('ul', { class: 'qol-modal__list' }, plan.map((x) => el('li', {}, el('b', {}, x.w.name), `: ${x.what}`))) });
+    if (!ok) return;
+    let done = 0;
+    await Promise.all(act.map(async ({ w }) => { try { await toggleWorkload(w); done++; } catch (e) { toast(`Toggle ${w.name} failed: ${e.message}`, 'error'); } }));
+    toast(`Toggled ${done} workload${done === 1 ? '' : 's'}`, 'success', 2500);
+    topoKey = ''; schedule(); refreshSoon();
+  }
+  function mselKey(e, k) { // called by the shortcut handler while a multi-selection exists
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMsel(); return true; }
+    if (e.key === 'ArrowUp' || k === '+' || k === '=') { e.preventDefault(); e.stopPropagation(); mselBump(1); return true; }
+    if (e.key === 'ArrowDown' || k === '-' || k === '_') { e.preventDefault(); e.stopPropagation(); mselBump(-1); return true; }
+    if (k === 't') { e.preventDefault(); e.stopPropagation(); mselToggle(); return true; }
+    if (k === 'e') { e.preventDefault(); e.stopPropagation(); const i = document.querySelector('.qol-mbar__set'); if (i) i.focus(); return true; }
+    if (k === 'r') {
+      e.preventDefault(); e.stopPropagation();
+      const list = mselWorkloads();
+      confirmBar(`Restart rollout of ${list.length} workloads?`, async () => {
+        for (const { w } of list) { try { await restartWorkload(w, []); } catch (err) { toast(`Restart ${w.name} failed: ${err.message}`, 'error'); } }
+        toast(`Restarted ${list.length} workloads`, 'success', 2500); topoKey = ''; schedule();
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // The console doesn't always re-render a node when only its annotations / spec change, so
+  // keep the "off" markers, counts and the multi-select bar in step with the data.
+  function refreshNodeState() {
+    if (!/\/topology\//.test(location.pathname)) return;
+    try { applyOffNodes(); applyPodCounts(); if (msel.size) { applyMultiSel(); renderMselBar(); } } catch (e) { /* next tick */ }
+  }
+  setInterval(refreshNodeState, 1500);
+  const refreshSoon = () => { for (const ms of [300, 1000, 2500]) setTimeout(refreshNodeState, ms); };
+
+  // ─────────────── single-key shortcuts in topology (vim-style) ───────────────
+  //  /  search (Enter jumps to the match)     R  restart (confirm bar: Enter yes, Esc no)
+  //  E  edit the pod count on the node itself  C  ConfigMap editor
+  //  T  toggle off/on (confirmation dialog)
+  const typingIn = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  function selectedWorkload() {
+    const id = selectedNodeId(); if (!id) return null;
+    const g = realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
+    const info = g && nodeWorkload(g);
+    return info ? { g, info, w: { kind: info.kind, name: info.name, ns: info.ns, model: BY_KIND[info.kind] } } : null;
+  }
+  function confirmBar(text, onYes) {
+    closeConfirmBar();
+    const surface = document.querySelector('.pf-topology-visualization-surface, [data-test=topology]');
+    const r = (surface || document.body).getBoundingClientRect();
+    const done = (yes) => { closeConfirmBar(); if (yes) onYes(); };
+    const yes = el('button', { class: 'qol-btn qol-btn--primary qol-btn--sm', type: 'button', onclick: () => done(true), 'data-qol': 'confirm-yes' }, el('kbd', {}, 'Enter'), ' Yes');
+    const bar = el('div', { class: 'qol-confirm', role: 'alertdialog', 'aria-label': text, 'data-qol': 'confirm-bar' },
+      el('span', { class: 'qol-confirm__q' }, text), yes,
+      el('button', { class: 'qol-btn qol-btn--sm', type: 'button', onclick: () => done(false), 'data-qol': 'confirm-no' }, el('kbd', {}, 'Esc'), ' No'));
+    bar.style.top = `${Math.max(8, r.top + 12)}px`; bar.style.left = `${r.left + r.width / 2}px`;
+    const onKey = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+    };
+    bar.__off = onKey; bar.dataset.node = selectedNodeId();
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(bar);
+    yes.focus({ preventScroll: true });
+  }
+  function closeConfirmBar() {
+    const b = document.querySelector('.qol-confirm'); if (!b) return;
+    document.removeEventListener('keydown', b.__off, true); b.remove();
+  }
+  // E: an input drawn over the node's own number; Enter scales, Esc cancels.
+  function editCountInPlace(sel) {
+    closeCountEdit();
+    const { g, info, w } = sel;
+    if (!w.model || !w.model.scalable) return toast(`${w.kind} ${w.name} cannot be scaled`, 'warning');
+    const bg = g.querySelector('.qol-shape:not([hidden]), .pf-topology__node__background');
+    if (!bg) return;
+    const current = info.obj && info.obj.spec ? info.obj.spec.replicas ?? 0 : 0;
+    const input = el('input', { class: 'qol-cedit__input', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', value: String(current), 'aria-label': `Pods for ${w.name}`, 'data-qol': 'count-edit' });
+    const hint = el('div', { class: 'qol-cedit__hint', 'aria-live': 'polite', 'data-qol': 'count-edit-hint' }, 'Enter to scale · Esc to cancel');
+    const box = el('div', { class: 'qol-cedit', 'data-qol': 'count-editor' }, input, hint);
+    // stay glued to the node while the graph pans/zooms (e.g. the ring nudging it into view)
+    const place = () => {
+      const r = bg.getBoundingClientRect(), d = Math.max(44, r.width * 0.62);
+      Object.assign(box.style, { left: `${r.left + r.width / 2 - d / 2}px`, top: `${r.top + r.height / 2 - d / 2}px`, width: `${d}px`, height: `${d}px`, fontSize: `${Math.round(d * 0.42)}px` });
+    };
+    place();
+    const follow = () => { if (!box.isConnected) return; if (!bg.isConnected) return closeCountEdit(); place(); requestAnimationFrame(follow); };
+    requestAnimationFrame(follow);
+    let armed = NaN, busy = false;
+    const apply = async () => {
+      if (busy) return;
+      const n = parseCount(input.value);
+      if (!Number.isInteger(n)) { box.classList.add('is-bad'); hint.textContent = 'Whole number, 0 or more'; return; }
+      if (n === current) return closeCountEdit();
+      if (n > 50 && n > current * 5 && armed !== n) { armed = n; hint.textContent = `${current} → ${n} pods. Enter again to scale.`; return; }
+      busy = true; closeCountEdit();
+      try { toast(await scaleWorkload(w, n), 'success'); } catch (e) { toast(`Scale ${w.kind} ${w.name} failed: ${e.message}`, 'error'); }
+      topoKey = ''; schedule();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); apply(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeCountEdit(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault(); const n = parseCount(input.value);
+        input.value = String(Math.max(0, (Number.isInteger(n) ? n : 0) + (e.key === 'ArrowUp' ? 1 : -1))); input.dispatchEvent(new Event('input'));
+      }
+    });
+    input.addEventListener('input', () => { box.classList.remove('is-bad'); armed = NaN; hint.textContent = 'Enter to scale · Esc to cancel'; });
+    input.addEventListener('blur', () => setTimeout(() => { if (box.isConnected && !box.contains(document.activeElement)) closeCountEdit(); }, 0));
+    box.dataset.node = selectedNodeId();
+    document.body.append(box);
+    g.setAttribute('data-qol-editing', '');
+    input.focus(); input.select();
+  }
+  function closeCountEdit() {
+    const b = document.querySelector('.qol-cedit'); if (!b) return;
+    b.remove();
+    for (const g of document.querySelectorAll('[data-qol-editing]')) g.removeAttribute('data-qol-editing');
+  }
+  document.addEventListener('keydown', (e) => {
+    if (S.vimKeys === false || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    if (!/\/topology\//.test(location.pathname) || !/view=graph|^(?!.*view=list)/.test(location.search)) return;
+    if (typingIn(e.target) || document.querySelector('.qol-modal-back, .qol-confirm, .qol-cedit, .qol-lmodal, .qol-pop, .qol-cmed')) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (msel.size && mselKey(e, k)) return;
+    if (k === '/') {
+      const inp = document.querySelector(TOPO_INPUT_SEL); if (!inp) return;
+      e.preventDefault(); e.stopPropagation(); inp.focus(); inp.select(); return;
+    }
+    if (!['r', 'e', 'c', 't'].includes(k)) return;
+    e.preventDefault(); e.stopPropagation();
+    const sel = selectedWorkload();
+    if (!sel) return toast('Select a workload first (click its node)', 'info', 2500);
+    const { w, info } = sel;
+    if (k === 'r') {
+      confirmBar(`Restart rollout of ${w.name}?`, async () => {
+        try { toast(await restartWorkload(w, []), 'success'); } catch (err) { toast(`Restart ${w.kind} ${w.name} failed: ${err.message}`, 'error'); }
+        topoKey = ''; schedule();
+      });
+    } else if (k === 'e') editCountInPlace(sel);
+    else if (k === 't') doToggle(w, null);
+    else if (k === 'c') {
+      const tpl = info.obj && info.obj.spec && info.obj.spec.template && info.obj.spec.template.spec;
+      const cms = tpl ? configMapsOfPod({ spec: tpl }) : [];
+      if (!cms.length) return toast(`${w.name} uses no ConfigMaps`, 'info', 2500);
+      if (cms.length === 1) return openCmEditor(w.ns, cms[0].name, w.name);
+      const anchor = document.querySelector('[data-qol=ring-cm]');
+      if (anchor) popover(anchor, cms.map((cm) => [cm.name, cm.how.join(', '), () => openCmEditor(w.ns, cm.name, w.name)]));
+      else openCmEditor(w.ns, cms[0].name, w.name);
+    }
+  }, true);
+  // a different selection (or leaving topology) closes the count editor / confirm bar
+  setInterval(() => {
+    const id = /\/topology\//.test(location.pathname) ? selectedNodeId() : '';
+    const ed = document.querySelector('.qol-cedit'), bar = document.querySelector('.qol-confirm');
+    if (ed && ed.dataset.node !== id) closeCountEdit();
+    if (bar && bar.dataset.node !== id) closeConfirmBar();
+  }, 400);
+
+  // Keyboard: right after a node is selected, Tab goes to the ring's first button (the ring
+  // sits at the end of the SVG, so the browser would otherwise reach it last).
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey) return;
+    const ring = document.querySelector('.qol-ring'); if (!ring) return;
+    const a = document.activeElement;
+    const outside = !a || a === document.body || a.closest('[data-test="topology"], .pf-topology-visualization-surface, g[data-kind]');
+    if (!outside || ring.contains(a)) return;
+    const first = ring.querySelector('[role=button]:not([aria-disabled=true])'); if (!first) return;
+    e.preventDefault(); first.focus();
+  }, true);
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !document.querySelector('.qol-ring') || document.querySelector('.qol-pop, .qol-modal-back')) return;
     ringDismissed = selectedNodeId(); decorateRing();
@@ -2082,7 +2636,11 @@
       decorateTopology();
       fixTopologyLabels();
       applyNodeShapes();
+      applyOffNodes();
       applyPodCounts();
+      applyGroupColors();
+      if (msel.size || document.querySelector('.qol-mbar')) { if (!/\/topology\//.test(location.pathname)) msel.clear(); applyMultiSel(); renderMselBar(); }
+      decorateGroupCard();
       decorateRing();
       separateTopologyNodes();
       decorateTopoSearch();
@@ -2105,12 +2663,12 @@
     const ring = document.querySelector('.qol-ring');
     if (ring) { placeRing(ring); mo.takeRecords(); }
     if (document.documentElement.classList.contains('qol-topology') && muts.some(topoTouched)) {
-      try { fixTopologyLabels(); applyNodeShapes(); applyPodCounts(); if (document.querySelector('.qol-ring')) decorateRing(); } catch (e) { console.warn('[ocp-qol]', e); }
+      try { fixTopologyLabels(); applyNodeShapes(); applyOffNodes(); applyPodCounts(); applyGroupColors(); if (msel.size) { applyMultiSel(); renderMselBar(); } if (document.querySelector('.qol-ring')) decorateRing(); } catch (e) { console.warn('[ocp-qol]', e); }
       mo.takeRecords();
     }
     for (const m of muts) {
       const tgt = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-ring, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
+      if (tgt && tgt.closest && tgt.closest('.qol-hotbar, .qol-logs, .qol-find, .qol-toasts, .qol-modal-back, .qol-topo, .qol-gcolor, .qol-ring, .qol-pop, .qol-topo-search, .qol-cmed, .qol-lmodal')) continue;
       schedule(); return;
     }
   });

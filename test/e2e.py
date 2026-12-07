@@ -299,9 +299,13 @@ try:
     shot("15-project-logs")
 
     # ── topology (graph view) ─────────────────────────────────────────────────
+    def fit():
+        # application groups make the graph bigger than the viewport: fit it so every node is reachable
+        b = css('#fit-to-screen, [data-test-id="fit-to-screen"]') or css(".pf-topology-control-bar button")[2:3]
+        if b: b[0].click(); time.sleep(1.2)
     def topo():
         go(f"/topology/ns/{NS}?view=graph")
-        wait(lambda: len(css('g[data-kind="node"][data-type="workload"]')) >= 4, 20); time.sleep(2)
+        wait(lambda: len(css('g[data-kind="node"][data-type="workload"]')) >= 4, 20); time.sleep(2); fit()
     def node_named(name):
         return d.find_element(By.CSS_SELECTOR, f'g[data-kind="node"] > g[data-test-id="{name}"]')
     def click_node(name):
@@ -324,12 +328,12 @@ try:
         const hits = []; for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) { const a = ls[i], b = ls[j];
           if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) hits.push([i, j]); } return hits"""
     check("no two node labels overlap", not d.execute_script(OVERLAP_JS), d.execute_script(OVERLAP_JS))
-    # force a collision: drop postgres-db right on top of the payment node, then see it get pushed away
+    # force a collision: drop postgres-db right on top of inventory-sync (same application group), then see it get pushed away
     MOVE_JS = """const g = document.querySelector('g[data-kind=node] > g[data-test-id="' + arguments[0] + '"]').parentNode;
         const t = document.querySelector('g[data-kind=node] > g[data-test-id="' + arguments[1] + '"]').parentNode;
         const fib = n => { const k = Object.keys(n).find(k => k.startsWith('__reactFiber')); for (let f = n[k], i = 0; f && i < 12; i++, f = f.return) { const e = f.memoizedProps && f.memoizedProps.element; if (e && e.setPosition) return e; } };
         const e = fib(g), p = fib(t).getPosition(); e.setPosition(p.clone().translate(30, 20)); return true"""
-    d.execute_script(MOVE_JS, "postgres-db", "payment-gateway-settlement-reconciliation-worker-eu-west")
+    d.execute_script(MOVE_JS, "postgres-db", "inventory-sync-cronless-batch-processor")
     time.sleep(2.5)
     ALL_OVERLAP_JS = """const ns = [...document.querySelectorAll('g[data-kind=node]')].map(g => [g.querySelector('g.pf-topology__node__label > rect'), g.querySelector('.pf-topology__node__background')].map(r => r && r.getBoundingClientRect()));
         const ov = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const hits = [];
@@ -337,7 +341,7 @@ try:
         return hits"""
     check("overlapping node is moved apart automatically", not d.execute_script(ALL_OVERLAP_JS), d.execute_script(ALL_OVERLAP_JS))
     shot("25-topology-collision-resolved")
-    d.refresh(); wait(lambda: len(css('g[data-kind="node"][data-type="workload"]')) >= 4, 20); time.sleep(3)
+    d.refresh(); wait(lambda: len(css('g[data-kind="node"][data-type="workload"]')) >= 4, 20); time.sleep(3); fit()
     check("no always-on node bars any more", not css(".qol-nodebar"))
     # ── hover must not flash the console's own (truncated / round) look ──
     SETTINGS = {"fullNames": True, "singleLineNames": False, "findOverlay": True, "highlightRows": True, "copyButtons": True, "selection": True, "radialMenu": True}
@@ -403,9 +407,9 @@ try:
         const top = bs.every(b => { const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return e && e.closest('.qol-ring'); });
         return [bs.length, bs.every(b => b.bottom < n.top + n.height / 2), bs.every(b => !ov(b, lab) && decos.every(dd => !ov(b, dd))), bs.every((b, i) => bs.every((c, j) => i === j || !ov(b, c))), top]"""
     g = d.execute_script(RING_GEOM)
-    check("ring: 4 buttons above the node, clear of label/decorators/each other, on top of everything", g == [4, True, True, True, True], g)
+    check("ring: 5 buttons above the node, clear of label/decorators/each other, on top of everything", g == [5, True, True, True, True], g)
     labels_ring = [b.get_attribute("aria-label") for b in css("[data-qol=ring] .qol-ring__btn")]
-    check("ring offers restart, scale, ConfigMaps, copy name", labels_ring == ["Restart rollout", "Scale…", "ConfigMaps (2)", "Copy name"], labels_ring)
+    check("ring offers restart, scale, toggle, ConfigMaps, copy name (with their keys)", labels_ring == ["Restart rollout (R)", "Scale… (E)", "Turn off (T)", "ConfigMaps (2) (C)", "Copy name"], labels_ring)
     # scale in one go: field, number, Enter — no confirmation dialog
     ActionChains(d).move_to_element(css("[data-qol=ring-scale] .qol-ring__bg")[0]).click().perform(); time.sleep(0.4)
     si = css("[data-qol=ring-scale-input]")
@@ -448,7 +452,7 @@ try:
     ActionChains(d).send_keys(Keys.ESCAPE).perform(); time.sleep(0.6)
     check("Esc closes the ring, node stays selected", not css("[data-qol=ring]") and "selectId" in d.current_url)
     click_node("postgres-db"); time.sleep(0.8)
-    check("single ConfigMap is named on its ring button", css("[data-qol=ring-cm]") and css("[data-qol=ring-cm]")[0].get_attribute("aria-label") == "ConfigMap postgres-init-scripts", css("[data-qol=ring-cm]")[0].get_attribute("aria-label") if css("[data-qol=ring-cm]") else None)
+    check("single ConfigMap is named on its ring button", css("[data-qol=ring-cm]") and css("[data-qol=ring-cm]")[0].get_attribute("aria-label") == "ConfigMap postgres-init-scripts (C)", css("[data-qol=ring-cm]")[0].get_attribute("aria-label") if css("[data-qol=ring-cm]") else None)
     for b in css('[data-test-id="sidebar-close-button"]'):
         b.click(); time.sleep(1)
     check("closing the side panel removes the ring", wait(lambda: not css("[data-qol=ring]"), 4))
@@ -539,7 +543,7 @@ try:
     check("route links keep the scheme", hrefs == ["http://shop.apps.ocp.lab.local/admin", "https://shop.apps.ocp.lab.local/"], hrefs)
     check("only TLS routes get a lock", len(css("[data-qol=topo-route] .qol-topo__lock")) == 1)
     acts = [b.get_attribute("data-qol") for b in css("[data-qol=topo-card] .qol-topo__actions button")]
-    check("card actions trimmed to restart / logs / scale to 0", acts == ["topo-restart", "topo-logs", "topo-scale-zero"], acts)
+    check("card actions: restart / logs / turn off", acts == ["topo-restart", "topo-logs", "topo-toggle"], acts)
     first = d.execute_script("""const p = document.querySelector('[data-test="topology-sidepane"]'); const c = p.querySelector('.qol-topo');
         const nav = p.querySelector('.co-m-horizontal-nav__menu'); return !!(c && nav && (c.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING))""")
     check("QOL card sits above the Details/Resources tabs", first)
@@ -658,6 +662,38 @@ try:
     check("ConfigMap editor text meets 4.5:1 contrast", not low, low[:4])
     css("[data-qol=cm-back]")[0].click(); time.sleep(0.4)
     check("back returns to the workload card", not css("[data-qol=cm-editor]") and css("[data-qol=topo-card]"))
+
+    # ── application group colours ──
+    print("== group colors")
+    HUEQ = "const m={}; for (const g of document.querySelectorAll('g[data-type=part-of][data-qol-hue]')) if (g.querySelector('path.pf-topology__group__background')) m[g.dataset.id.slice(6)] = +g.dataset.qolHue; return m"
+    def hues(): return d.execute_script(HUEQ)
+    def hue_gap(a, b): x = abs(a - b) % 360; return min(x, 360 - x)
+    go("/topology/ns/demo-shop?view=graph"); wait(lambda: len(hues()) == 3, 15)
+    h0 = hues()
+    check("every application group gets a hue", sorted(h0) == ["backend", "payments", "shop"], h0)
+    vals = list(h0.values())
+    check("group hues are clearly apart (>= 40 degrees)", all(hue_gap(a, b) >= 40 for i, a in enumerate(vals) for b in vals[i + 1:]), h0)
+    fill = d.execute_script("return getComputedStyle(document.querySelector('g[data-id=\"group:backend\"] path.pf-topology__group__background')).fill")
+    want_l = "0.34" if THEME == "dark" else "0.9"
+    check("group fill is the pastel (theme-matched) tone of its hue", fill.startswith(f"oklch({want_l} "), fill)
+    shot("39-topology-group-colors")
+    lab = d.execute_script("return [...document.querySelectorAll('g[data-id=\"group:backend\"] text')].find(t => t.textContent.trim() == 'backend')")
+    ActionChains(d).move_to_element(lab).click().perform()
+    check("selecting a group shows the color row", wait(lambda: css("[data-qol=gcolor]"), 5))
+    check("the color row is the last thing in the panel, one compact line", d.execute_script(
+        "const r = document.querySelector('[data-qol=gcolor]'); return r.parentNode.lastElementChild === r && r.getBoundingClientRect().height < 40 && r.querySelectorAll('[data-qol=gcolor-swatch]').length === 12"))
+    css("[data-qol=gcolor-swatch]")[7].click()
+    check("a swatch recolors the group", wait(lambda: hues().get("backend") == 225, 4), hues())
+    h1 = hues(); v1 = list(h1.values())
+    check("other groups stay distinct from the picked color", all(hue_gap(a, b) >= 40 for i, a in enumerate(v1) for b in v1[i + 1:]), h1)
+    shot("40-topology-group-recolor")
+    d.refresh(); wait(lambda: len(hues()) == 3, 15)
+    check("the recolor is saved across reloads", hues().get("backend") == 225, hues())
+    check("a saved color offers Auto", wait(lambda: css("[data-qol=gcolor-auto]"), 5))
+    css("[data-qol=gcolor-auto]")[0].click()
+    check("Auto returns to the color from the name", wait(lambda: hues() == h0, 4), hues())
+    low = contrast(".qol-gcolor__label, .qol-gcolor__hint, .qol-gcolor__auto")
+    check("color row text meets 4.5:1 contrast", not low, low[:4])
 except Exception:
     traceback.print_exc(); shot("zz-error"); results.append(("no exception", False))
 finally:

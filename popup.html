@@ -26,6 +26,11 @@
   .shape__pic svg { width: 28px; height: 28px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; }
   .shape:has(input:checked) { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
   .shape:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hues { padding: 0 14px 6px; }
+  .hue { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .hue__sw { width: 16px; height: 16px; border-radius: 4px; flex: none; background: oklch(0.89 0.07 calc(var(--h) * 1deg)); border: 1px solid oklch(0.7 0.11 calc(var(--h) * 1deg)); }
+  .hue__name { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 12px; }
+  .hue button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 3px; background: none; color: var(--fg); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -33,9 +38,17 @@
 <div class="opts" id="opts"></div>
 <h2>Topology pod shape</h2>
 <div class="shapes" id="shapes" role="radiogroup" aria-label="Topology pod shape"></div>
+<h2 id="hues-head" hidden>Recolored groups</h2>
+<div class="hues" id="hues"></div>
 <h2>Shortcuts</h2>
 <dl>
   <dt>Ctrl+F</dt><dd>Find in list (all rows via API); in topology, jump into "Find by name"</dd>
+  <dt>/</dt><dd>Topology: search; Enter jumps to the match</dd>
+  <dt>R</dt><dd>Restart the selected workload (Enter yes, Esc no)</dd>
+  <dt>E</dt><dd>Edit its pod count right on the node (Enter / Esc)</dd>
+  <dt>T</dt><dd>Turn off (to 0, count remembered) or back on</dd>
+  <dt>C</dt><dd>Open its ConfigMap</dd>
+  <dt>Ctrl+click</dt><dd>Select several nodes (on a group: all of it); then ↑ ↓ pods, T toggle, Esc clear</dd>
   <dt>← / →</dt><dd>Topology search: previous / next match</dd>
   <dt>Ctrl+F ×2</dt><dd>Browser's own find</dd>
   <dt>Alt+Shift+L</dt><dd>Combined logs for current pod / workload / project</dd>

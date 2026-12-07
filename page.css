@@ -346,6 +346,22 @@ html.pf-v5-theme-dark .qol-focus-halo { fill: rgba(244, 193, 69, .14); stroke: #
 .qol-term__dot { width: 8px; height: 8px; border-radius: 50%; background: #8a8d90; flex: none; }
 .qol-term__dot.is-live { background: #5ba352; box-shadow: 0 0 0 2px rgba(91, 163, 82, .25); }
 .qol-term__dot.is-ended { background: #f0ab00; }
+.qol-term__dot.is-dead { background: #f0f0f0; box-shadow: 0 0 0 2px #c9190b; }
+.qol-term__foot {
+  display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #2a1414; border-top: 1px solid #7d1007;
+  color: #f3c4bf; font: 12px/1.4 var(--qol-font);
+}
+.qol-term__foot[hidden] { display: none; }
+.qol-term__foot-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff7468; flex: none; }
+.qol-term__foot-txt { flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qol-term__reload {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  border: 1px solid #ff7468; background: transparent; color: #fff; border-radius: 3px; padding: 3px 10px; font: 600 12px var(--qol-font);
+}
+.qol-term__reload svg { width: 13px; height: 13px; }
+.qol-term__reload:hover { background: #c9190b; border-color: #c9190b; }
+.qol-term__reload:focus-visible { outline: 2px solid #73bcf7; outline-offset: 2px; }
+.qol-term__tab.is-dead { text-decoration: line-through; opacity: .75; }
 .qol-term__spacer { flex: 1 1 auto; }
 .qol-term__btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: #c7c7c7; cursor: pointer; flex: none; }
 .qol-term__btn:hover:not(:disabled) { background: #36393d; color: #fff; }
@@ -367,7 +383,7 @@ html.pf-v5-theme-dark .qol-focus-halo { fill: rgba(244, 193, 69, .14); stroke: #
 
 /* ── pod count: just the number, large ─────────────────────────────────────────── */
 text.pod-ring__center-text[data-qol-hidden] { visibility: hidden; }
-.qol-count { font: 700 30px var(--pf-v5-global--FontFamily--heading, "RedHatDisplay", "Red Hat Display", sans-serif); fill: var(--pf-v5-chart-global--label--Fill, #151515); pointer-events: none; }
+.qol-count { font: 600 32px "RedHatDisplay", "Red Hat Display", var(--pf-v5-global--FontFamily--heading), sans-serif; font-variant-numeric: tabular-nums lining-nums; letter-spacing: -0.01em; fill: var(--pf-v5-chart-global--label--Fill, #151515); pointer-events: none; }
 .qol-count.is-zero { fill: #6a6e73; }
 html.pf-v5-theme-dark .qol-count { fill: #e0e0e0; }
 html.pf-v5-theme-dark .qol-count.is-zero { fill: #b8bbbe; }
@@ -409,6 +425,13 @@ html.pf-v5-theme-dark .qol-count.is-zero { fill: #b8bbbe; }
 .qol-pop__num { width: 64px; height: 30px; box-sizing: border-box; border: 1px solid var(--qol-input-line); border-radius: 4px; font: 600 15px var(--qol-font); text-align: center; background: var(--qol-bg); color: var(--qol-fg); }
 .qol-pop__num.is-bad { border-color: var(--qol-danger); }
 .qol-pop--scale .qol-btn { border-radius: 15px; }
+.qol-pop--scale { flex-direction: column; align-items: stretch; gap: 4px; }
+.qol-pop__row { display: flex; align-items: center; gap: 8px; }
+.qol-pop__hint { font-size: 12px; color: var(--qol-fg-2); padding: 0 8px 2px 0; max-width: 190px; }
+.qol-pop__hint:empty { display: none; }
+.qol-pop--scale:has(.qol-pop__hint:not(:empty)) { border-radius: 14px; }
+.qol-pop__num.is-warn { border-color: var(--qol-warning, #f0ab00); }
+.qol-pop__num.is-bad + *, .qol-pop:has(.is-bad) .qol-pop__hint { color: var(--qol-danger); }
 
 /* ── ConfigMap editor in the side panel ────────────────────────────────────────── */
 .qol-has-cmed { position: relative !important; }
@@ -449,3 +472,98 @@ html.pf-v5-theme-dark .qol-count.is-zero { fill: #b8bbbe; }
 html.pf-v5-theme-dark .qol-diff__del { color: #ff8a80; }
 html.pf-v5-theme-dark .qol-diff__line.is-add { background: rgba(46, 160, 67, .18); color: #a6e4ae; }
 html.pf-v5-theme-dark .qol-diff__line.is-del { background: rgba(248, 81, 73, .18); color: #ffb3ad; }
+
+/* ── application group colours: pastel OKLCH from a per-group hue ───────────── */
+g[data-type="part-of"][data-qol-hue] .pf-topology__group__background {
+  fill: oklch(0.9 0.055 calc(var(--qol-hue) * 1deg)) !important;
+  stroke: oklch(0.74 0.1 calc(var(--qol-hue) * 1deg)) !important;
+  stroke-width: 2px;
+}
+g[data-type="part-of"][data-qol-hue] .pf-topology__group.pf-m-hover .pf-topology__group__background,
+g[data-type="part-of"][data-qol-hue] .pf-topology__group:hover .pf-topology__group__background { fill: oklch(0.87 0.07 calc(var(--qol-hue) * 1deg)) !important; }
+g[data-type="part-of"][data-qol-hue] .pf-topology__group.pf-m-selected .pf-topology__group__background { stroke: oklch(0.55 0.14 calc(var(--qol-hue) * 1deg)) !important; stroke-width: 3px; }
+/* dark theme: same hues, dimmed so the graph stays dark */
+.pf-v5-theme-dark g[data-type="part-of"][data-qol-hue] .pf-topology__group__background {
+  fill: oklch(0.34 0.045 calc(var(--qol-hue) * 1deg)) !important;
+  stroke: oklch(0.62 0.09 calc(var(--qol-hue) * 1deg)) !important;
+}
+.pf-v5-theme-dark g[data-type="part-of"][data-qol-hue] .pf-topology__group:hover .pf-topology__group__background { fill: oklch(0.38 0.055 calc(var(--qol-hue) * 1deg)) !important; }
+.pf-v5-theme-dark g[data-type="part-of"][data-qol-hue] .pf-topology__group.pf-m-selected .pf-topology__group__background { stroke: oklch(0.78 0.11 calc(var(--qol-hue) * 1deg)) !important; }
+
+/* side-panel colour row (bottom of a group's panel) */
+.qol-gcolor {
+  display: flex; align-items: center; gap: 12px; margin: 16px 20px 20px; padding-top: 14px;
+  border-top: 1px solid var(--pf-v5-global--BorderColor--100, #d2d2d2);
+}
+.qol-gcolor__label { font-size: 13px; color: var(--qol-fg-2); flex: none; }
+.qol-gcolor__dots { display: flex; flex-wrap: wrap; gap: 6px; flex-grow: 1; }
+.qol-gcolor__sw {
+  width: 18px; height: 18px; padding: 0; border-radius: 50%; cursor: pointer;
+  background: oklch(0.9 0.055 calc(var(--qol-hue) * 1deg)); border: 1px solid oklch(0.74 0.1 calc(var(--qol-hue) * 1deg));
+  transition: transform .1s;
+}
+.qol-gcolor__sw:hover { transform: scale(1.15); }
+.qol-gcolor__sw.is-on { box-shadow: 0 0 0 2px var(--qol-bg), 0 0 0 3.5px oklch(0.55 0.13 calc(var(--qol-hue) * 1deg)); }
+.qol-gcolor__sw:focus-visible { outline: 2px solid var(--qol-accent); outline-offset: 3px; }
+.qol-gcolor__auto { border: 0; background: none; padding: 2px 4px; font-size: 13px; color: var(--qol-accent); cursor: pointer; flex: none; }
+.qol-gcolor__auto:hover { text-decoration: underline; }
+.qol-gcolor__hint { font-size: 12px; color: var(--qol-fg-2); flex: none; }
+html.pf-v5-theme-dark .qol-gcolor__sw.is-on { box-shadow: 0 0 0 2px var(--qol-bg), 0 0 0 3.5px oklch(0.8 0.1 calc(var(--qol-hue) * 1deg)); }
+
+/* ── toggled-off workloads ─────────────────────────────────────────────────── */
+g[data-qol-off] g[data-test-id="base-node-handler"] { filter: grayscale(1); opacity: .5; }
+g[data-qol-off] .qol-shape { filter: grayscale(1); opacity: .6; }
+.qol-off { pointer-events: none; }
+.qol-off__bg { fill: #4f5255; }
+.qol-off svg { color: #fff; }
+.qol-off__text { fill: #fff; font: 600 11px var(--qol-font); letter-spacing: .02em; }
+.qol-count.is-off { fill: #6a6e73; }
+html.pf-v5-theme-dark .qol-off__bg { fill: #d2d2d2; }
+html.pf-v5-theme-dark .qol-off svg { color: #151515; }
+html.pf-v5-theme-dark .qol-off__text { fill: #151515; }
+html.pf-v5-theme-dark .qol-count.is-off { fill: #b8bbbe; }
+
+/* ── R: confirm bar over the graph ─────────────────────────────────────────── */
+.qol-confirm {
+  position: fixed; z-index: 10000; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px 8px 16px; background: var(--qol-bg); color: var(--qol-fg); border: 2px solid var(--qol-accent);
+  border-radius: 8px; box-shadow: var(--qol-shadow); font: 500 14px var(--qol-font); animation: qol-drop .12s ease-out;
+}
+.qol-confirm__q { margin-right: 6px; }
+.qol-confirm kbd, .qol-cedit kbd {
+  font: 600 11px var(--qol-font); padding: 1px 5px; border-radius: 3px; border: 1px solid currentColor; opacity: .85;
+}
+@keyframes qol-drop { from { transform: translate(-50%, -6px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+
+/* ── E: edit the count on the node itself ──────────────────────────────────── */
+.qol-cedit { position: fixed; z-index: 10000; }
+.qol-cedit__input {
+  width: 100%; height: 100%; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--qol-accent);
+  background: var(--qol-bg); color: var(--qol-fg); text-align: center; font: 600 1em "RedHatDisplay", "Red Hat Display", sans-serif;
+  font-variant-numeric: tabular-nums; box-shadow: 0 0 0 4px rgba(0, 102, 204, .25); outline: none; padding: 0;
+}
+.qol-cedit.is-bad .qol-cedit__input { border-color: var(--qol-danger); box-shadow: 0 0 0 4px rgba(201, 25, 11, .2); }
+.qol-cedit__hint {
+  position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font: 500 12px var(--qol-font); background: #151515; color: #fff; border-radius: 4px; padding: 3px 8px;
+}
+.qol-cedit.is-bad .qol-cedit__hint { background: var(--qol-danger); }
+g[data-qol-editing] .qol-count { visibility: hidden; }
+
+/* ── multi-select (Ctrl+click) ─────────────────────────────────────────────── */
+.qol-msel { fill: rgba(0, 102, 204, .08); stroke: var(--qol-accent); stroke-width: 3; stroke-dasharray: 7 5; pointer-events: none; }
+html.pf-v5-theme-dark .qol-msel { fill: rgba(115, 188, 247, .1); }
+.qol-mbar {
+  position: fixed; z-index: 9999; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px 8px 16px; background: var(--qol-bg); color: var(--qol-fg); border: 1px solid var(--qol-border);
+  border-radius: 24px; box-shadow: var(--qol-shadow); font: 14px var(--qol-font); white-space: nowrap;
+}
+.qol-mbar__count { font-weight: 600; }
+.qol-mbar__meta { color: var(--qol-fg-2); margin-right: 6px; min-width: 70px; font-variant-numeric: tabular-nums; }
+.qol-mbar .qol-btn { border-radius: 16px; }
+.qol-mbar__set {
+  width: 72px; height: 28px; box-sizing: border-box; border: 1px solid var(--qol-input-line); border-radius: 14px; text-align: center;
+  background: var(--qol-bg); color: var(--qol-fg); font: 600 13px var(--qol-font);
+}
+.qol-mbar__set.is-bad { border-color: var(--qol-danger); }
+.qol-modal__list { margin: 8px 0 0; padding-left: 18px; line-height: 1.6; }

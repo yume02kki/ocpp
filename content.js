@@ -18,6 +18,9 @@
     selection: true,
     radialMenu: true,
     podShape: 'circle',
+    groupColors: true,
+    vimKeys: true,
+    groupHues: {},
   };
 
   const send = (settings) =>
@@ -34,6 +37,17 @@
     s.src = chrome.runtime.getURL('page.js');
     s.onload = () => s.remove();
     (document.head || document.documentElement).appendChild(s);
+  });
+
+  // Recolouring a group in the side panel: page.js asks us to save it. Only the group-hue
+  // map is accepted, and only sane values (group name -> hue 0..359).
+  document.addEventListener('ocp-qol-save', (e) => {
+    let v; try { v = JSON.parse(e.detail); } catch (err) { return; }
+    const src = v && v.groupHues; if (!src || typeof src !== 'object') return;
+    const clean = {};
+    for (const [k, h] of Object.entries(src).slice(0, 1000))
+      if (typeof k === 'string' && k.length <= 253 && Number.isFinite(h)) clean[k] = Math.round(((h % 360) + 360) % 360);
+    chrome.storage.local.set({ groupHues: clean });
   });
 
   chrome.storage.onChanged.addListener(() => chrome.storage.local.get(DEFAULTS).then(send));
