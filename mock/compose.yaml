@@ -1,0 +1,89 @@
+# Mock OCP 4.16.27: control plane built from openshift/kubernetes@67d3387 + console@8d4545bba8.
+name: ocp-mock
+x-base: &base
+  image: docker.io/library/debian:bookworm-slim
+  restart: unless-stopped
+  user: "1000:1000"
+  volumes:
+    - ../bin:/ocp/bin:ro
+    - ./pki:/pki:ro
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.16
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes: ["./data/etcd:/data"]
+    command: [etcd, --name=sno, --data-dir=/data, --listen-client-urls=http://0.0.0.0:2379,
+              --advertise-client-urls=http://etcd:2379, --quota-backend-bytes=4294967296]
+  kube-apiserver:
+    <<: *base
+    depends_on: [etcd]
+    ports: ["127.0.0.1:6443:6443"]
+    command:
+      - /ocp/bin/kube-apiserver
+      - --etcd-servers=http://etcd:2379
+      - --secure-port=6443
+      - --tls-cert-file=/pki/apiserver.crt
+      - --tls-private-key-file=/pki/apiserver.key
+      - --client-ca-file=/pki/ca.crt
+      - --token-auth-file=/pki/tokens.csv
+      - --authorization-mode=RBAC
+      - --service-cluster-ip-range=172.30.0.0/16
+      - --service-account-issuer=https://kubernetes.default.svc
+      - --service-account-key-file=/pki/sa.pub
+      - --service-account-signing-key-file=/pki/sa.key
+      - --allow-privileged=true
+      - --kubelet-preferred-address-types=Hostname
+      - --kubelet-port=10250
+      - --enable-admission-plugins=NamespaceLifecycle,ServiceAccount,DefaultStorageClass,ResourceQuota
+  kube-controller-manager:
+    <<: *base
+    depends_on: [kube-apiserver]
+    command:
+      - /ocp/bin/kube-controller-manager
+      - --kubeconfig=/pki/kcm.kubeconfig
+      - --authentication-kubeconfig=/pki/kcm.kubeconfig
+      - --authorization-kubeconfig=/pki/kcm.kubeconfig
+      - --service-account-private-key-file=/pki/sa.key
+      - --root-ca-file=/pki/ca.crt
+      - --cluster-signing-cert-file=/pki/ca.crt
+      - --cluster-signing-key-file=/pki/ca.key
+      - --use-service-account-credentials=true
+      - --controllers=*,-nodelifecycle,-nodeipam
+      - --leader-elect=false
+  kube-scheduler:
+    <<: *base
+    depends_on: [kube-apiserver]
+    command: [/ocp/bin/kube-scheduler, --kubeconfig=/pki/scheduler.kubeconfig,
+              --authentication-kubeconfig=/pki/scheduler.kubeconfig,
+              --authorization-kubeconfig=/pki/scheduler.kubeconfig, --leader-elect=false]
+  fake-kubelet:
+    image: docker.io/library/python:3.12-slim-bookworm
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on: [kube-apiserver]
+    volumes: ["./pki:/pki:ro", "./fake-kubelet:/app:ro"]
+    command: [python3, -u, /app/fake_kubelet.py]
+  console:
+    image: quay.io/openshift/origin-console:4.16
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on: [kube-apiserver]
+    volumes:
+      - ./pki:/pki:ro
+    ports: ["127.0.0.1:9000:9000", "${TS_IP:-127.0.0.1}:9000:9000"]
+    entrypoint: [sh, -c]
+    command:
+      - >-
+        exec /opt/bridge/bin/bridge
+        --listen=http://0.0.0.0:9000
+        --base-address=${CONSOLE_URL:-http://localhost:9000}
+        --public-dir=/opt/bridge/static
+        --k8s-mode=off-cluster
+        --k8s-mode-off-cluster-endpoint=https://kube-apiserver:6443
+        --k8s-mode-off-cluster-skip-verify-tls=true
+        --k8s-auth=bearer-token
+        --k8s-auth-bearer-token="$$(cat /pki/admin.token)"
+        --user-auth=disabled
+        --branding=ocp
+        --release-version=4.16.27

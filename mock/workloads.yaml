@@ -1,0 +1,125 @@
+# Demo workloads for testing the QOL extension against the mock console.
+apiVersion: v1
+kind: Namespace
+metadata: {name: demo-shop}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: storefront-frontend-config, namespace: demo-shop}
+data: {API_URL: "http://payments:8080", FEATURE_FLAGS: "dark-mode,new-cart", nginx.conf: "server { listen 8080; }"}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: shared-logging-config, namespace: demo-shop}
+data: {LOG_LEVEL: info, LOG_FORMAT: json}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: payment-gateway-settlement-reconciliation-config, namespace: demo-shop}
+data: {SETTLEMENT_WINDOW: "15m", RETRIES: "3"}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-init-scripts, namespace: demo-shop}
+data: {init.sql: "CREATE TABLE orders(id serial primary key);"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storefront-frontend, namespace: demo-shop, labels: {app: storefront-frontend}}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: storefront-frontend}}
+  template:
+    metadata: {labels: {app: storefront-frontend}}
+    spec:
+      containers:
+        - name: web
+          image: registry.lab.local:5000/demo/storefront:1.8.2
+          envFrom: [{configMapRef: {name: shared-logging-config}}]
+          volumeMounts: [{name: cfg, mountPath: /etc/nginx/conf.d}]
+      volumes: [{name: cfg, configMap: {name: storefront-frontend-config}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: payment-gateway-settlement-reconciliation-worker-eu-west, namespace: demo-shop, labels: {app: payment-gateway}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: payment-gateway}}
+  template:
+    metadata: {labels: {app: payment-gateway}}
+    spec:
+      containers:
+        - name: worker
+          image: registry.lab.local:5000/demo/payments:4.2.0
+          env:
+            - name: SETTLEMENT_WINDOW
+              valueFrom: {configMapKeyRef: {name: payment-gateway-settlement-reconciliation-config, key: SETTLEMENT_WINDOW}}
+        - name: metrics-sidecar
+          image: registry.lab.local:5000/demo/metrics-agent:0.9
+          envFrom: [{configMapRef: {name: shared-logging-config}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inventory-sync-cronless-batch-processor, namespace: demo-shop, labels: {app: inventory-sync}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: inventory-sync}}
+  template:
+    metadata: {labels: {app: inventory-sync}, annotations: {mock.qol/state: crashloop}}
+    spec:
+      containers: [{name: sync, image: registry.lab.local:5000/demo/inventory-sync:2.0.0}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres-db, namespace: demo-shop}
+spec:
+  replicas: 1
+  serviceName: postgres-db
+  selector: {matchLabels: {app: postgres-db}}
+  template:
+    metadata: {labels: {app: postgres-db}}
+    spec:
+      containers:
+        - name: postgres
+          image: registry.lab.local:5000/demo/postgres:15
+          volumeMounts: [{name: init, mountPath: /docker-entrypoint-initdb.d}]
+      volumes:
+        - name: init
+          projected: {sources: [{configMap: {name: postgres-init-scripts}}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: storefront-frontend, namespace: demo-shop, labels: {app: storefront-frontend}}
+spec: {selector: {app: storefront-frontend}, ports: [{name: http, port: 8080, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: payment-gateway, namespace: demo-shop, labels: {app: payment-gateway}}
+spec: {selector: {app: payment-gateway}, ports: [{name: http, port: 8080, targetPort: 8080}, {name: metrics, port: 9090, targetPort: 9090}]}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: storefront, namespace: demo-shop, labels: {app: storefront-frontend}}
+spec:
+  host: shop.apps.ocp.lab.local
+  to: {kind: Service, name: storefront-frontend, weight: 100}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: storefront-admin, namespace: demo-shop, labels: {app: storefront-frontend}}
+spec:
+  host: shop.apps.ocp.lab.local
+  path: /admin
+  to: {kind: Service, name: storefront-frontend, weight: 100}
+  port: {targetPort: http}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: payment-gateway-callbacks, namespace: demo-shop, labels: {app: payment-gateway}}
+spec:
+  host: payments-callbacks.apps.ocp.lab.local
+  to: {kind: Service, name: payment-gateway, weight: 100}
+  port: {targetPort: http}
+  tls: {termination: reencrypt}
