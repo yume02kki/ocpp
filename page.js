@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.4' };
+  window.__ocpQol = { version: '1.7.5' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -1850,7 +1850,7 @@
   function onMselPointer(e) {
     if (!/\/topology\//.test(location.pathname) || e.button !== 0) return;
     const t = e.target; if (!t || !t.closest || !t.closest('g[data-kind="graph"]')) return;
-    const multi = e.ctrlKey || e.metaKey;
+    const multi = e.ctrlKey || e.metaKey || e.shiftKey;
     if (!multi) { // a plain click on the graph ends a multi-selection
       if (e.type === 'pointerdown' && msel.size) clearMsel();
       return;
@@ -2144,9 +2144,15 @@
     for (const g of document.querySelectorAll('[data-qol-editing]')) g.removeAttribute('data-qol-editing');
   }
   document.addEventListener('keydown', (e) => {
-    if (S.vimKeys === false || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    if (S.vimKeys === false || e.altKey || e.defaultPrevented) return;
     if (!/\/topology\//.test(location.pathname) || !/view=graph|^(?!.*view=list)/.test(location.search)) return;
     if (typingIn(e.target) || document.querySelector('.qol-modal-back, .qol-confirm, .qol-cedit, .qol-lmodal, .qol-pop, .qol-cmed')) return;
+    const extend = ((e.ctrlKey || e.metaKey || e.shiftKey) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))
+      || (e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'H' || e.key === 'L' || e.key === 'h' || e.key === 'l'));
+    if (extend && !(e.target.closest && e.target.closest('.qol-term, select, [role=tablist], [role=tab], [role=menu], [role=menuitem], [role=listbox], [role=option], [role=radiogroup], [role=slider]'))) {
+      e.preventDefault(); e.stopPropagation(); return extendSel(e.key === 'ArrowRight' || e.key.toLowerCase() === 'l' ? 1 : -1);
+    }
+    if (e.ctrlKey || e.metaKey) return;
     // arrow keys work like H J K L (←/↓/↑/→), except where an arrow already means something:
     // the pod-log terminal (switch pods) and widgets that move with arrows (tabs, menus, lists)
     const ARROWS = { ArrowLeft: 'h', ArrowDown: 'j', ArrowUp: 'k', ArrowRight: 'l' };
@@ -2452,7 +2458,7 @@
       // several matches can be pods of one node: skip ahead to the next *different* node
       const E = topoSearch.entries, n = E.length, from = (E[topoSearch.idx] || {}).id;
       let k = 1; while (k < n && E[((topoSearch.idx + d * k) % n + n) % n].id === from) k++;
-      topoSearch.active = true; topoGo(k < n ? d * k : d); topoSelect(); return;
+      topoSearch.active = true; topoGo(k < n ? d * k : d); topoSelect(); return (E[topoSearch.idx] || {}).id;
     }
     const seen = new Set();
     const nodes = realNodes().filter((g) => isWlNode(g) && !seen.has(g.getAttribute('data-id')) && seen.add(g.getAttribute('data-id')))
@@ -2465,6 +2471,16 @@
     const m = topoModel(next.g); if (!m) return;
     m.getController().fireEvent('selection', [next.g.getAttribute('data-id')]);
     if (!m.getGraph().isNodeInView(m, { padding: 40 })) centerOnNode(next.g);
+    return next.g.getAttribute('data-id');
+  }
+  // Shift/Ctrl + ← → (or Shift + H L): move like H / L and add both nodes to the multi-selection
+  function extendSel(d) {
+    const r = route(); if (mselNs && mselNs !== r.ns) msel.clear(); mselNs = r.ns;
+    const cur = selectedNodeId();
+    if (cur && nodeById(cur)) msel.set(cur, true);
+    const id = navNodes(d) || (topoSearch.entries[topoSearch.idx] || {}).id;
+    if (id && nodeById(id)) msel.set(id, true);
+    mselChanged();
   }
 
   // If a node's label still overlaps another node's label (or body), move the node
