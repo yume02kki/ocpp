@@ -337,6 +337,30 @@ def test_cm_editor_tab_key_indents_not_escapes(page):
     assert not page.locator("[data-qol=cm-save]").is_enabled()
 
 
+def test_cm_editor_ctrl_f_finds_text(page):
+    topo(page); click_node(page, "storefront-frontend")
+    page.locator("[data-qol=topo-cm]").first.click()
+    ta = page.locator("[data-qol=cm-text]"); ta.wait_for()
+    text = ta.input_value()
+    word = next(w for w in re.findall(r"[A-Za-z_]{3,}", text))
+    n = text.lower().count(word.lower())
+    ta.press("Control+Home"); ta.press("Control+f")
+    fin = page.locator("[data-qol=cm-find-input]")
+    assert fin.evaluate("e => e === document.activeElement"), "Ctrl+F in the editor opens its own find, not topology search"
+    fin.type(word)
+    count = page.locator("[data-qol=cm-find-count]")
+    assert count.inner_text() == f"1 / {n}"
+    assert page.locator(".qol-cmed__hl mark").count() == n
+    if n > 1:
+        fin.press("Enter"); assert count.inner_text() == f"2 / {n}"
+        fin.press("Shift+Enter"); assert count.inner_text() == f"1 / {n}"
+    shot(page, "cm-find")
+    fin.fill("zz-no-such-text-zz"); assert count.inner_text() == "No results"
+    fin.fill(word); fin.press("Escape")
+    assert page.locator("[data-qol=cm-find]").is_hidden() and page.locator("[data-qol=cm-editor]").count() == 1, "Esc closes find, not the editor"
+    assert ta.evaluate("e => e === document.activeElement && e.value.slice(e.selectionStart, e.selectionEnd).toLowerCase()") == word.lower()
+
+
 # ── topology search ──────────────────────────────────────────────────────────
 def test_search_is_quick_and_cycles(page):
     topo(page)

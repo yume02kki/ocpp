@@ -52,7 +52,8 @@ function renderHues(map) {
     const sw = document.createElement('span');
     sw.className = 'hue__sw';
     sw.style.setProperty('--h', map[name]);
-    const nm = Object.assign(document.createElement('span'), { className: 'hue__name', textContent: name, title: name });
+    const label = name.startsWith('helm:') ? `${name.slice(5)} (Helm)` : name;
+    const nm = Object.assign(document.createElement('span'), { className: 'hue__name', textContent: label, title: label });
     const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Reset', title: `Back to the automatic color for ${name}` });
     reset.addEventListener('click', () => chrome.storage.local.get({ groupHues: {} }).then(({ groupHues }) => {
       delete groupHues[name];

@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.1' };
+  window.__ocpQol = { version: '1.7.2' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -1206,6 +1206,10 @@
   // Pod shape (popup setting): circle (console default), hexagon or square. The console's
   // ellipse stays in the DOM (hidden) so its geometry and React state are untouched; our
   // shape sits right after it with the same class, so hover/selected styling applies.
+  // Helm charts: their workloads are 'helm-workload' nodes (same WorkloadNode markup) inside a
+  // 'helm-release' group (id = the release Secret's uid, label = the release name).
+  const WL_TYPES = ['workload', 'helm-workload'];
+  const isWlNode = (g) => !!g && WL_TYPES.includes(g.getAttribute('data-type'));
   const SVGNS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs = {}, ...kids) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, String(v)); n.append(...kids); return n; };
   const podShape = () => (['hexagon', 'square'].includes(S.podShape) ? S.podShape : 'circle');
@@ -1258,7 +1262,7 @@
   function applyNodeShapes() {
     const shape = podShape();
     document.documentElement.dataset.qolShape = shape;
-    for (const bg of document.querySelectorAll('g[data-kind="node"][data-type="workload"] ellipse.pf-topology__node__background')) {
+    for (const bg of document.querySelectorAll(WL_TYPES.map((t) => `g[data-kind="node"][data-type="${t}"] ellipse.pf-topology__node__background`).join(', '))) {
       let mine = bg.nextElementSibling && bg.nextElementSibling.classList.contains('qol-shape') ? bg.nextElementSibling : null;
       const node = bg.closest('g[data-kind="node"]');
       const handler = node && node.querySelector('g[data-test-id="base-node-handler"]');
@@ -1315,7 +1319,7 @@
   // Nodes turned off with Toggle: greyed body + "off" pill; the count shows the saved number.
   function applyOffNodes() {
     for (const g of realNodes()) {
-      if (g.getAttribute('data-type') !== 'workload') continue;
+      if (!isWlNode(g)) continue;
       const info = nodeWorkload(g), saved = info ? pausedReplicas(info.obj) : null;
       const want = saved != null ? String(saved) : null;
       if (g.getAttribute('data-qol-off') !== want) { if (want) g.setAttribute('data-qol-off', want); else g.removeAttribute('data-qol-off'); }
@@ -1400,6 +1404,18 @@
     const dirtyMark = el('span', { class: 'qol-cmed__dirty', hidden: true }, '● unsaved');
     const gutter = el('div', { class: 'qol-cmed__gutter', 'aria-hidden': 'true' });
     const ta = el('textarea', { class: 'qol-cmed__ta', spellcheck: 'false', wrap: 'off', 'data-qol': 'cm-text' });
+    // Ctrl+F find: plain text, case-insensitive. Matches are painted on a layer behind the
+    // (transparent) textarea that mirrors its text and scroll position.
+    const hlText = el('div', { class: 'qol-cmed__hl-in' });
+    const hl = el('div', { class: 'qol-cmed__hl', 'aria-hidden': 'true' }, hlText);
+    const fInput = el('input', { class: 'qol-cmed__find-in', type: 'text', placeholder: 'Find', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Find in text', 'data-qol': 'cm-find-input' });
+    const fCount = el('span', { class: 'qol-cmed__find-n', 'aria-live': 'polite', 'data-qol': 'cm-find-count' });
+    const fBtn = (txt, title, q, fn) => el('button', { class: 'qol-cmed__find-btn', type: 'button', title, 'aria-label': title, 'data-qol': q, onclick: fn }, txt);
+    const findBar = el('div', { class: 'qol-cmed__find', role: 'search', hidden: true, 'data-qol': 'cm-find' }, fInput, fCount,
+      fBtn('‹', 'Previous match (Shift+Enter)', 'cm-find-prev', () => findStep(-1)),
+      fBtn('›', 'Next match (Enter)', 'cm-find-next', () => findStep(1)),
+      fBtn('×', 'Close (Esc)', 'cm-find-close', () => closeFind(true)));
+    const fs = { hits: [], i: -1, anchor: 0 };
     const save = el('button', { class: 'qol-btn qol-btn--primary', type: 'button', disabled: true, onclick: () => doSave(), 'data-qol': 'cm-save' }, 'Save');
     const revert = el('button', { class: 'qol-btn', type: 'button', disabled: true, onclick: () => { st.text[st.key] = st.saved[st.key] ?? ''; showKey(st.key); }, 'data-qol': 'cm-revert' }, 'Revert');
     const banner = el('div', { class: 'qol-cmed__banner', hidden: true });
@@ -1412,8 +1428,8 @@
         el('a', { class: 'qol-cmed__open', href: BASE + `k8s/ns/${ns}/configmaps/${name}`, title: 'Open the console page', onclick: (e) => { e.preventDefault(); go(`/k8s/ns/${ns}/configmaps/${name}`); } }, 'Details ↗')),
       el('div', { class: 'qol-cmed__tabrow' }, tabs, dirtyMark),
       banner,
-      el('div', { class: 'qol-cmed__editor' }, gutter, ta),
-      el('div', { class: 'qol-cmed__actions' }, save, revert, el('span', { class: 'qol-muted' }, 'Ctrl+S saves')),
+      el('div', { class: 'qol-cmed__editor' }, gutter, el('div', { class: 'qol-cmed__code' }, hl, ta), findBar),
+      el('div', { class: 'qol-cmed__actions' }, save, revert, el('span', { class: 'qol-muted' }, 'Ctrl+S saves · Ctrl+F finds')),
       el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Changes'), changesHead),
       changes);
     const isDirty = () => Object.keys(st.text).some((k) => st.text[k] !== (st.saved[k] ?? ''));
@@ -1427,7 +1443,69 @@
       const d = isDirty();
       save.disabled = revert.disabled = !d; dirtyMark.hidden = !d;
       for (const b of tabs.children) b.classList.toggle('is-dirty', st.text[b.dataset.key] !== (st.saved[b.dataset.key] ?? ''));
+      if (!findBar.hidden) findRun(false);
     }
+    function findRun(scroll) {
+      const q = fInput.value.toLowerCase(), t = ta.value, tl = t.toLowerCase();
+      fs.hits = [];
+      if (q && tl.length === t.length) for (let i = tl.indexOf(q); i !== -1 && fs.hits.length < 5000; i = tl.indexOf(q, i + q.length)) fs.hits.push(i);
+      else if (q) { const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); let m; while ((m = re.exec(t)) && fs.hits.length < 5000) { fs.hits.push(m.index); if (!m[0].length) re.lastIndex++; } }
+      const j = fs.hits.findIndex((h) => h >= fs.anchor);
+      fs.i = fs.hits.length ? (j < 0 ? 0 : j) : -1;
+      paintFind(scroll);
+    }
+    function paintFind(scroll) {
+      const q = fInput.value, t = ta.value, n = fs.hits.length;
+      fCount.textContent = !q ? '' : n ? `${fs.i + 1} / ${n}${n >= 5000 ? '+' : ''}` : 'No results';
+      fInput.classList.toggle('is-miss', !!q && !n);
+      for (const b of findBar.querySelectorAll('[data-qol="cm-find-prev"], [data-qol="cm-find-next"]')) b.disabled = n < 2;
+      hlText.textContent = '';
+      if (!n) return syncHl();
+      const frag = document.createDocumentFragment();
+      let at = 0;
+      fs.hits.forEach((h, k) => {
+        frag.append(t.slice(at, h));
+        frag.append(el('mark', { class: k === fs.i ? 'is-cur' : '' }, t.slice(h, h + q.length)));
+        at = h + q.length;
+      });
+      frag.append(t.slice(at) + '\n');
+      hlText.append(frag);
+      if (scroll) {
+        const m = hlText.querySelector('mark.is-cur');
+        if (m) {
+          const pad = 24;
+          if (m.offsetTop < ta.scrollTop + 4 || m.offsetTop + m.offsetHeight > ta.scrollTop + ta.clientHeight - 4) ta.scrollTop = m.offsetTop - ta.clientHeight / 3;
+          if (m.offsetLeft < ta.scrollLeft + pad || m.offsetLeft + m.offsetWidth > ta.scrollLeft + ta.clientWidth - pad) ta.scrollLeft = Math.max(0, m.offsetLeft - ta.clientWidth / 3);
+        }
+      }
+      syncHl();
+    }
+    function syncHl() { hlText.style.transform = `translate(${-ta.scrollLeft}px, ${-ta.scrollTop}px)`; gutter.scrollTop = ta.scrollTop; }
+    function findStep(d) {
+      const n = fs.hits.length; if (!n) return;
+      fs.i = ((fs.i + d) % n + n) % n; fs.anchor = fs.hits[fs.i];
+      paintFind(true);
+    }
+    function openFind() {
+      const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+      if (document.activeElement === ta || findBar.hidden) fs.anchor = ta.selectionStart;
+      if (sel && !sel.includes('\n') && document.activeElement === ta) fInput.value = sel;
+      findBar.hidden = false;
+      fInput.focus(); fInput.select();
+      findRun(true);
+    }
+    function closeFind(focusText) {
+      if (findBar.hidden) return;
+      const h = fs.hits[fs.i], len = fInput.value.length;
+      findBar.hidden = true; fs.hits = []; fs.i = -1; hlText.textContent = '';
+      if (focusText) { ta.focus(); if (h != null) ta.setSelectionRange(h, h + len); }
+    }
+    fInput.addEventListener('input', () => findRun(true));
+    fInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(true); }
+      else if (e.key === 'F3') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+    });
     function showKey(k) {
       st.key = k;
       for (const b of tabs.children) { const on = b.dataset.key === k; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
@@ -1514,12 +1592,15 @@
       }
     }
     ta.addEventListener('input', () => { st.text[st.key] = ta.value; paintGutter(); });
-    ta.addEventListener('scroll', () => { gutter.scrollTop = ta.scrollTop; });
+    ta.addEventListener('scroll', syncHl);
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); }
     });
     root.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); doSave(); }
+      else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); openFind(); }
+      else if (e.key === 'F3' && !findBar.hidden) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape' && e.target === ta && !findBar.hidden) { e.preventDefault(); e.stopPropagation(); closeFind(false); }
       else if (e.key === 'Escape' && e.target !== ta && !document.querySelector('.qol-modal-back')) { e.stopPropagation(); closeCmEditor(); }
     });
     root.__dispose = () => clearInterval(st.timer);
@@ -1561,10 +1642,33 @@
     }
     return out;
   }
-  const groupName = (g) => (g.getAttribute('data-id') || '').replace(/^group:/, '');
+  // Application groups are keyed by their name; Helm releases by "helm:<release name>"
+  // (their node id is a Secret uid, so the label from the topology model is used).
+  const GROUP_TYPES = ['part-of', 'helm-release'];
+  const isGroupNode = (g) => !!g && GROUP_TYPES.includes(g.getAttribute('data-type'));
+  // Layer portals copy a group's <g data-id> without its label, so Helm names are cached by id.
+  const helmNames = new Map();
+  function groupName(g) {
+    const id = g.getAttribute('data-id') || '';
+    if (g.getAttribute('data-type') !== 'helm-release') return id.replace(/^group:/, '');
+    if (helmNames.has(id)) return helmNames.get(id);
+    for (const c of document.querySelectorAll(`g[data-kind="node"][data-type="helm-release"][data-id="${CSS.escape(id)}"]`)) {
+      const m = topoModel(c);
+      const lt = c.querySelector('.pf-topology__group__label text');
+      const label = (m && typeof m.getLabel === 'function' && m.getLabel()) || (lt && lt.textContent.trim()) || '';
+      if (label) { helmNames.set(id, `helm:${label}`); return helmNames.get(id); }
+    }
+    return '';
+  }
+  // selected group's colour key (application group or Helm release), or ''
+  function selectedGroupName(id) {
+    if (id.startsWith('group:')) return id.slice(6);
+    const g = id && document.querySelector(`g[data-kind="node"][data-type="helm-release"][data-id="${CSS.escape(id)}"]`);
+    return g ? groupName(g) : '';
+  }
   let groupHues = {}, groupSig = '';
   function applyGroupColors() {
-    const gs = [...document.querySelectorAll('g[data-kind="node"][data-type="part-of"]')];
+    const gs = [...document.querySelectorAll(GROUP_TYPES.map((t) => `g[data-kind="node"][data-type="${t}"]`).join(', '))];
     if (S.groupColors === false) {
       for (const g of gs) if (g.hasAttribute('data-qol-hue')) { g.removeAttribute('data-qol-hue'); g.style.removeProperty('--qol-hue'); }
       return;
@@ -1594,8 +1698,8 @@
     const id = selectedNodeId();
     const existing = document.querySelector('.qol-gcolor');
     const scroller = pane && pane.querySelector('.overview__sidebar-pane');
-    if (!scroller || !id.startsWith('group:') || S.groupColors === false || !/\/topology\//.test(location.pathname)) { if (existing) existing.remove(); return; }
-    const name = id.slice(6);
+    const name = scroller && selectedGroupName(id);
+    if (!name || S.groupColors === false || !/\/topology\//.test(location.pathname)) { if (existing) existing.remove(); return; }
     const hue = groupHues[name] ?? hashStr(name) % 360;
     const custom = Number.isFinite((S.groupHues || {})[name]);
     const sig = `${name}|${hue}|${custom}`;
@@ -1658,7 +1762,7 @@
   // E (set all), R (restart all), Esc (clear). A plain click on the graph clears it.
   const msel = new Map(); // node id -> true
   let mselNs = '';
-  const nodeById = (id) => realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
+  const nodeById = (id) => realNodes().find((x) => x.getAttribute('data-id') === id && isWlNode(x));
   function mselWorkloads() {
     const out = [];
     for (const id of msel.keys()) {
@@ -1671,13 +1775,14 @@
     const ids = new Set();
     const m = topoModel(groupG);
     const kids = m && typeof m.getChildren === 'function' ? m.getChildren() : [];
-    const walk = (els) => { for (const e of els || []) { if (e.getType && e.getType() === 'workload') ids.add(e.getId()); else if (e.getChildren) walk(e.getChildren()); } };
+    const walk = (els) => { for (const e of els || []) { if (e.getType && WL_TYPES.includes(e.getType())) ids.add(e.getId()); else if (e.getChildren) walk(e.getChildren()); } };
     walk(kids);
     if (!ids.size) { // fallback: workloads whose centre lies inside the group's box
-      const path = document.querySelector(`g[data-type="part-of"][data-id="${CSS.escape(groupG.getAttribute('data-id'))}"] path.pf-topology__group__background`);
+      const gid = CSS.escape(groupG.getAttribute('data-id'));
+      const path = document.querySelector(`g[data-type="part-of"][data-id="${gid}"] path.pf-topology__group__background, g[data-type="helm-release"][data-id="${gid}"] rect.odc-helm-release__bg`);
       const b = path && path.getBoundingClientRect();
       if (b) for (const g of realNodes()) {
-        if (g.getAttribute('data-type') !== 'workload') continue;
+        if (!isWlNode(g)) continue;
         const r = g.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         if (x > b.left && x < b.right && y > b.top && y < b.bottom) ids.add(g.getAttribute('data-id'));
       }
@@ -1721,13 +1826,13 @@
     if (!msel.size) { const cur = selectedNodeId(); if (cur && nodeById(cur)) msel.set(cur, true); } // start from the node already selected
     const node = t.closest('g[data-kind="node"]');
     if (!node) return;
-    if (node.getAttribute('data-type') === 'part-of') {
+    if (isGroupNode(node)) {
       const ids = groupMembers(node);
       const all = ids.length && ids.every((id) => msel.has(id));
       for (const id of ids) { if (all) msel.delete(id); else msel.set(id, true); } // Ctrl+click a fully selected group again: unselect it
     } else {
       const real = node.querySelector(':scope > g[data-test-id]') ? node : realNodes().find((x) => x.getAttribute('data-id') === node.getAttribute('data-id'));
-      if (!real || real.getAttribute('data-type') !== 'workload') return;
+      if (!isWlNode(real)) return;
       const id = real.getAttribute('data-id');
       if (msel.has(id)) msel.delete(id); else msel.set(id, true);
     }
@@ -1898,7 +2003,7 @@
   //  T  toggle off/on (confirmation dialog)
   function selectedWorkload() {
     const id = selectedNodeId(); if (!id) return null;
-    const g = realNodes().find((x) => x.getAttribute('data-id') === id && x.getAttribute('data-type') === 'workload');
+    const g = realNodes().find((x) => x.getAttribute('data-id') === id && isWlNode(x));
     const info = g && nodeWorkload(g);
     return info ? { g, info, w: { kind: info.kind, name: info.name, ns: info.ns, model: BY_KIND[info.kind] } } : null;
   }
@@ -2288,7 +2393,7 @@
       topoSearch.active = true; topoGo(k < n ? d * k : d); topoSelect(); return;
     }
     const seen = new Set();
-    const nodes = realNodes().filter((g) => g.getAttribute('data-type') === 'workload' && !seen.has(g.getAttribute('data-id')) && seen.add(g.getAttribute('data-id')))
+    const nodes = realNodes().filter((g) => isWlNode(g) && !seen.has(g.getAttribute('data-id')) && seen.add(g.getAttribute('data-id')))
       .map((g) => { const r = (g.querySelector('.pf-topology__node__background') || g).getBoundingClientRect(); return { g, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })
       .sort((a, b) => a.x - b.x || a.y - b.y);
     if (!nodes.length) return;
@@ -2744,6 +2849,8 @@
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'f') {
+      const ae = document.activeElement;
+      if (ae && ae.closest && ae.closest('.qol-cmed')) return; // the ConfigMap editor has its own find
       if (find.isOpen()) { find.close(); return; } // second Ctrl+F → native find
       const ti = /\/topology\//.test(location.pathname) && S.findOverlay !== false && topoInput();
       if (ti) {
