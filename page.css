@@ -541,7 +541,7 @@ html.pf-v5-theme-dark .qol-count.is-off { fill: #b8bbbe; }
   font: 500 12px var(--qol-font); background: #151515; color: #fff; border-radius: 4px; padding: 3px 8px;
 }
 .qol-cedit.is-bad .qol-cedit__hint { background: var(--qol-danger); }
-g[data-qol-editing] .qol-count { visibility: hidden; }
+g[data-qol-editing] .qol-count, g[data-qol-editing] text.pod-ring__center-text { visibility: hidden; }
 
 /* ── multi-select (Ctrl+click) ─────────────────────────────────────────────── */
 .qol-msel { fill: rgba(0, 102, 204, .08); stroke: var(--qol-accent); stroke-width: 3; stroke-dasharray: 7 5; pointer-events: none; }

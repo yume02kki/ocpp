@@ -17,6 +17,7 @@
     copyButtons: true,
     selection: true,
     podShape: 'circle',
+    bigPodCount: true,
     groupColors: true,
     vimKeys: true,
     history: true,

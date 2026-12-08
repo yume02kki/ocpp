@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.2' };
+  window.__ocpQol = { version: '1.7.3' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -1342,21 +1342,56 @@
       if (pill.getAttribute('transform') !== tr) pill.setAttribute('transform', tr);
     }
   }
+  // Count overrides (K / J, multi-select ↑ / ↓): the number is written into the console's own
+  // text nodes and remembered, so a real update from React (text differs from what we wrote)
+  // is told apart from ours, and the original text can be put back.
+  const textNodesOf = (t) => { const out = [], w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); while (w.nextNode()) out.push(w.currentNode); return out; };
+  const ovRealText = (t) => (t.__qolWrote != null && t.textContent === t.__qolWrote ? t.__qolReal : t.textContent);
+  const countOf = (raw) => { raw = (raw || '').trim(); const m = raw.match(/^(\d+)/); return m ? +m[1] : /scaled to 0|^0/i.test(raw) ? 0 : ((x) => (x ? +x[1] : null))(raw.match(/(\d+)/)); };
+  function ovWrite(t, v) {
+    if (t.__qolWrote == null || t.textContent !== t.__qolWrote) { t.__qolReal = t.textContent; t.__qolOrig = textNodesOf(t).map((n) => [n, n.data]); }
+    for (const [n, d] of t.__qolOrig) if (n.data !== d) n.data = d;
+    const nodes = textNodesOf(t), word = v === 1 ? 'pod' : 'pods';
+    const cap = (x, like) => (/^[A-Z]/.test(like) ? x[0].toUpperCase() + x.slice(1) : x);
+    const z = nodes.find((n) => /scaled to/i.test(n.data));
+    if (z) z.data = `${v} ${word}`;
+    else {
+      const num = nodes.find((n) => /\d/.test(n.data)); if (num) num.data = num.data.replace(/\d+/, String(v));
+      for (const n of nodes) { const m = n.data.match(/^(\s*)(pods?)(\s*)$/i); if (m) n.data = m[1] + cap(word, m[2]) + m[3]; }
+    }
+    t.__qolWrote = t.textContent;
+  }
+  function ovRestore(t) {
+    if (t.__qolWrote != null && t.textContent === t.__qolWrote) for (const [n, d] of t.__qolOrig || []) n.data = d;
+    t.__qolWrote = null; t.__qolOrig = null;
+  }
+  const nodeOv = new Map(); // node id -> { value, until }
+  function setNodeOv(id, value, ms = 30000) { if (id) { nodeOv.set(id, { value: Math.max(0, value), until: Date.now() + ms }); applyPodCounts(); } }
   function applyPodCounts() {
+    const big = S.bigPodCount !== false;
     for (const t of document.querySelectorAll('g[data-kind="node"] text.pod-ring__center-text')) {
-      const raw = t.textContent.trim();
-      const m = raw.match(/^(\d+)/);
-      const n = m ? m[1] : /scaled to 0|^0/i.test(raw) ? '0' : (raw.match(/(\d+)/) || [])[1];
+      const raw = ovRealText(t).trim();
+      const real = countOf(raw), n = real == null ? null : String(real);
+      const id = (t.closest('g[data-kind="node"]') || t).getAttribute('data-id');
+      let ov = nodeOv.get(id);
+      // the console caught up (or it took too long): show the real count again
+      if (ov && (Date.now() > ov.until || real === ov.value)) { nodeOv.delete(id); ov = null; }
       let mine = t.nextElementSibling && t.nextElementSibling.classList.contains('qol-count') ? t.nextElementSibling : null;
+      if (!big) {
+        if (mine) mine.remove(); if (t.hasAttribute('data-qol-hidden')) t.removeAttribute('data-qol-hidden');
+        if (ov) { if (t.textContent !== t.__qolWrote || countOf(t.textContent) !== ov.value) ovWrite(t, ov.value); } else if (t.__qolWrote != null) ovRestore(t);
+        continue;
+      }
+      if (t.__qolWrote != null) ovRestore(t);
       if (n == null) { if (mine) mine.remove(); t.removeAttribute('data-qol-hidden'); continue; }
       if (!mine) {
         mine = svgEl('text', { class: 'qol-count', 'text-anchor': 'middle', dy: '0.35em', 'data-qol': 'pod-count' });
         t.after(mine);
       }
       setAttr(mine, 'x', parseFloat(t.getAttribute('x')) || 52); setAttr(mine, 'y', 52);
-      const off = t.closest('g[data-qol-off]'), shown = off ? off.getAttribute('data-qol-off') : n;
+      const off = !ov && t.closest('g[data-qol-off]'), shown = ov ? String(ov.value) : off ? off.getAttribute('data-qol-off') : n;
       if (mine.textContent !== shown) mine.textContent = shown;
-      mine.classList.toggle('is-zero', n === '0' && !off);
+      mine.classList.toggle('is-zero', shown === '0' && !off);
       mine.classList.toggle('is-off', !!off);
       if (mine.getAttribute('aria-label') !== raw) mine.setAttribute('aria-label', raw);
       if (!t.hasAttribute('data-qol-hidden')) t.setAttribute('data-qol-hidden', '');
@@ -1874,20 +1909,27 @@
     bar.style.left = `${r.left + r.width / 2}px`; bar.style.top = `${r.bottom - 64}px`;
   }
   // ↑/↓ presses are gathered for a moment, then applied as one change per workload
+  const mselBase = new Map(); // node id -> replicas when this batch of presses started
   function mselBump(d) {
     mselPending += d; renderMselBar();
+    for (const { id, w } of mselWorkloads()) {
+      if (!(w.model && w.model.scalable)) continue;
+      if (!mselBase.has(id)) mselBase.set(id, specReplicas(w));
+      const b = mselBase.get(id); if (b != null) setNodeOv(id, b + mselPending);
+    }
     clearTimeout(mselTimer);
     mselTimer = setTimeout(async () => {
-      const delta = mselPending; mselPending = 0;
-      if (!delta) return renderMselBar();
+      const delta = mselPending; mselPending = 0; mselBase.clear();
+      if (!delta) { for (const id of msel.keys()) nodeOv.delete(id); applyPodCounts(); return renderMselBar(); }
       const list = mselWorkloads().filter((x) => x.w.model && x.w.model.scalable);
       let done = 0;
-      await histBatch((ops) => `${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${ops.length} workloads`, () => Promise.all(list.map(async ({ w }) => {
+      await histBatch((ops) => `${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${ops.length} workloads`, () => Promise.all(list.map(async ({ id, w }) => {
         try {
           const cur = await workloadReplicas(w) ?? 0;
           const n = Math.max(0, cur + delta);
+          setNodeOv(id, n);
           if (n !== cur) { await scaleWorkload(w, n); done++; }
-        } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
+        } catch (e) { nodeOv.delete(id); applyPodCounts(); toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
       })));
       toast(`${delta > 0 ? '+' : '−'}${Math.abs(delta)} pod${Math.abs(delta) === 1 ? '' : 's'} on ${done} workload${done === 1 ? '' : 's'}`, 'success', 2500);
       topoKey = ''; schedule(); renderMselBar();
@@ -1902,13 +1944,21 @@
   const sideRingText = () => document.querySelector('[data-test="topology-sidepane"] .resource-overview__pod-counts text.pod-ring__center-text');
   function applyRingOverride() {
     if (!ringOv) return;
+    const t = sideRingText();
     const sel = Date.now() <= ringOv.until && document.querySelector('[data-test="topology-sidepane"]') && topologySelection();
-    if (!sel || `${sel.ns}/${sel.model.kind}/${sel.name}` !== ringOv.key) { ringOv = null; return; }
-    const t = sideRingText(); const ts = t ? t.querySelectorAll('tspan') : [];
-    if (!ts.length) return;
-    const want = String(ringOv.value), label = ringOv.value === 1 ? 'Pod' : 'Pods';
-    if (ts[0].textContent !== want) ts[0].textContent = want;
-    if (ts[1] && ts[1].textContent !== label) ts[1].textContent = label;
+    const done = !sel || `${sel.ns}/${sel.model.kind}/${sel.name}` !== ringOv.key || (t && ringOv.sent && countOf(ovRealText(t)) === ringOv.value);
+    if (done) { if (t && t.__qolWrote != null) ovRestore(t); ringOv = null; return; }
+    if (t && (t.textContent !== t.__qolWrote || countOf(t.textContent) !== ringOv.value)) ovWrite(t, ringOv.value);
+  }
+  // the replica count the workload is asked for (spec), as the start for K / J
+  function specReplicas(w) {
+    const g = nodeForWorkload(w), info = g && nodeWorkload(g), r = info && info.obj && info.obj.spec && info.obj.spec.replicas;
+    if (Number.isInteger(r)) return r;
+    const t = g && g.querySelector('text.pod-ring__center-text');
+    return t ? countOf(ovRealText(t)) : null;
+  }
+  function nodeForWorkload(w) {
+    return realNodes().find((g) => { if (!isWlNode(g)) return false; const i = nodeWorkload(g); return i && i.kind === w.kind && i.name === w.name && i.ns === w.ns; }) || null;
   }
   setInterval(applyRingOverride, 150);
   function bumpWorkload(w, d) {
@@ -1916,22 +1966,28 @@
     const key = `${w.ns}/${w.kind}/${w.name}`;
     let q = bumpQ.get(key);
     if (!q) {
-      // start from what the circle shows now (the card's own count as a fallback)
-      const sel = document.querySelector('[data-test="topology-sidepane"]') && topologySelection();
-      const t = sel && `${sel.ns}/${sel.model.kind}/${sel.name}` === key && sideRingText(), shown = t && parseInt(t.textContent, 10);
-      bumpQ.set(key, q = { pending: 0, timer: 0, base: Number.isInteger(shown) ? shown : null });
+      // start from the replicas asked for (spec), else what the circle shows now
+      const t = sideRingText(), shown = t && countOf(ovRealText(t));
+      const base = specReplicas(w) ?? (Number.isInteger(shown) ? shown : null);
+      const g = nodeForWorkload(w);
+      bumpQ.set(key, q = { pending: 0, timer: 0, base, nodeId: g && g.getAttribute('data-id') });
     }
     q.pending += d;
-    if (q.base != null) { ringOv = { key, value: Math.max(0, q.base + q.pending), until: Date.now() + 15000 }; applyRingOverride(); }
+    if (q.base != null) {
+      const value = Math.max(0, q.base + q.pending);
+      ringOv = { key, value, until: Date.now() + 30000, sent: false }; applyRingOverride();
+      setNodeOv(q.nodeId, value);
+    }
     clearTimeout(q.timer);
     q.timer = setTimeout(async () => {
       bumpQ.delete(key);
       const go = async (cur, n) => {
         try { await scaleWorkload(w, n); toast(`${w.name}: ${cur} → ${n} pod${n === 1 ? '' : 's'}`, 'success', 2000); } catch (e) { toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
-        if (ringOv && ringOv.key === key) { ringOv.value = n; ringOv.until = Date.now() + 5000; }
+        if (ringOv && ringOv.key === key) { ringOv.value = n; ringOv.until = Date.now() + 30000; ringOv.sent = true; }
+        setNodeOv(q.nodeId, n);
         schedule(); refreshSoon(); // (the card shows no count: no rebuild, so the log stream keeps going)
       };
-      const drop = () => { if (ringOv && ringOv.key === key) ringOv.until = 0; };
+      const drop = () => { if (ringOv && ringOv.key === key) { ringOv.until = 0; applyRingOverride(); } if (q.nodeId) { nodeOv.delete(q.nodeId); applyPodCounts(); } };
       let cur;
       try { cur = await workloadReplicas(w) ?? 0; } catch (e) { drop(); return toast(`Scale ${w.name} failed: ${e.message}`, 'error'); }
       const n = Math.max(0, cur + q.pending);
@@ -2115,8 +2171,9 @@
     else if (k === 't') doToggle(w, null);
     else if (k === 'c') {
       const tpl = info.obj && info.obj.spec && info.obj.spec.template && info.obj.spec.template.spec;
-      const cms = tpl ? configMapsOfPod({ spec: tpl }) : [];
-      if (!cms.length) return toast(`${w.name} uses no ConfigMaps`, 'info', 2500);
+      const all = tpl ? configMapsOfPod({ spec: tpl }) : [];
+      const cms = all.filter((cm) => !/filebeat/i.test(cm.name)); // log-shipper sidecar config: never what C is for
+      if (!cms.length) return toast(`${w.name} uses no ConfigMaps${all.length ? ' (besides filebeat)' : ''}`, 'info', 2500);
       if (cms.length === 1) return openCmEditor(w.ns, cms[0].name, w.name);
       const anchor = document.querySelector('[data-qol=topo-cm]') || document.querySelector('[data-qol=topo-workload]');
       if (anchor) popover(anchor, cms.map((cm) => [cm.name, cm.how.join(', '), () => openCmEditor(w.ns, cm.name, w.name)]));
