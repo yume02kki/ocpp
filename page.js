@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.3' };
+  window.__ocpQol = { version: '1.7.4' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -2147,7 +2147,11 @@
     if (S.vimKeys === false || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
     if (!/\/topology\//.test(location.pathname) || !/view=graph|^(?!.*view=list)/.test(location.search)) return;
     if (typingIn(e.target) || document.querySelector('.qol-modal-back, .qol-confirm, .qol-cedit, .qol-lmodal, .qol-pop, .qol-cmed')) return;
-    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // arrow keys work like H J K L (←/↓/↑/→), except where an arrow already means something:
+    // the pod-log terminal (switch pods) and widgets that move with arrows (tabs, menus, lists)
+    const ARROWS = { ArrowLeft: 'h', ArrowDown: 'j', ArrowUp: 'k', ArrowRight: 'l' };
+    if (ARROWS[e.key] && (e.shiftKey || (e.target.closest && e.target.closest('.qol-term, select, [role=tablist], [role=tab], [role=menu], [role=menuitem], [role=listbox], [role=option], [role=radiogroup], [role=slider]')))) return;
+    const k = ARROWS[e.key] || (e.key.length === 1 ? e.key.toLowerCase() : e.key);
     if (k === 'u' && S.history !== false) { e.preventDefault(); e.stopPropagation(); return histStep(e.shiftKey ? 'redo' : 'undo'); }
     if (msel.size && mselKey(e, k)) return;
     if (k === '/') {
@@ -2157,6 +2161,7 @@
     if (k === 'h' || k === 'l') { e.preventDefault(); e.stopPropagation(); return navNodes(k === 'l' ? 1 : -1); }
     if (k === 'Escape' && topoSearch.held) { e.preventDefault(); e.stopPropagation(); const inp = document.querySelector(TOPO_INPUT_SEL); if (inp) clearTopoInput(inp); return; }
     if (!['r', 'e', 'c', 't', 'k', 'j'].includes(k)) return;
+    if (ARROWS[e.key] && !selectedWorkload()) return; // ↑/↓ with nothing selected: no nagging toast
     e.preventDefault(); e.stopPropagation();
     const sel = selectedWorkload();
     if (!sel) return toast('Select a workload first (click its node)', 'info', 2500);

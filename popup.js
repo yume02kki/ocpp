@@ -6,7 +6,7 @@ const OPTIONS = [
   ['bigPodCount', 'Pod count as one big number', 'Topology, with Display options → Pod count on: the node shows just the number, large, instead of "3 pods" / "Scaled to 0".', true],
   ['groupColors', 'Color application groups', 'Each application group and Helm release gets its own pastel color, picked from its name so it stays the same everywhere. Click a group in topology to recolor it.', true],
   ['history', 'Session history with undo / redo', 'Every change made through the extension is listed (this tab); undo puts back what was there. U / ⇧U in topology, Ctrl+Z / Ctrl+Shift+Z anywhere.', true],
-  ['vimKeys', 'Single-key shortcuts in topology', 'H / L move between nodes, K / J pods ±1, U / ⇧U undo / redo, R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
+  ['vimKeys', 'Single-key shortcuts in topology', 'H / L (← →) move between nodes, K / J (↑ ↓) pods ±1, U / ⇧U undo / redo, R restart, E edit pod count, T turn off/on, C ConfigMap; / search.', true],
   ['highlightRows', 'Highlight unhealthy pods', 'Tints CrashLoopBackOff / error rows red, pending rows amber, restarts in red.', true],
   ['copyButtons', 'Copy-name buttons', 'Adds ⧉ next to names in lists and page titles.', true],
 ];
