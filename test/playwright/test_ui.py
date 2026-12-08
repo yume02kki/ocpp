@@ -235,6 +235,25 @@ def test_h_l_walk_all_nodes_and_wrap(page):
     assert sel() == order[(i - 1) % len(order)]
 
 
+def test_arrow_keys_work_like_hjkl(page):
+    topo(page); click_node(page, SF)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    sel = lambda: page.evaluate("new URLSearchParams(location.search).get('selectId')")
+    start = sel()
+    page.keyboard.press("l"); page.wait_for_timeout(350); after_l = sel()
+    page.keyboard.press("h"); page.wait_for_timeout(350)
+    page.keyboard.press("ArrowRight"); page.wait_for_timeout(350)
+    assert sel() == after_l != start, "→ moves like L"
+    page.keyboard.press("ArrowLeft"); page.wait_for_timeout(350)
+    assert sel() == start, "← moves like H"
+    before = k8s(page, SF_DEP)["spec"]["replicas"]
+    try:
+        page.keyboard.press("ArrowUp"); wait_replicas(page, SF_DEP, before + 1)
+        page.keyboard.press("ArrowDown"); wait_replicas(page, SF_DEP, before)
+    finally:
+        k8s(page, SF_DEP, "PATCH", {"spec": {"replicas": before}})
+
+
 def test_h_l_cycle_search_matches(page):
     topo(page)
     inp = page.locator(".odc-topology-filter-bar input[type=text]:not([aria-autocomplete]), .odc-topology-filter-bar input[type=search]").first
@@ -742,6 +761,23 @@ def test_ctrl_click_starts_from_current_selection_and_plain_click_clears(page):
     node(page, PAY).click()  # plain click
     page.wait_for_selector("[data-qol=msel-bar]", state="detached")
     page.wait_for_selector(f'[data-qol=topo-workload][title$=" {PAY}"]', state="attached")
+
+
+def test_shift_click_and_modifier_arrows_extend_selection(page):
+    topo(page)
+    node(page, "storefront-frontend").click(modifiers=["Shift"])
+    node(page, PAY).click(modifiers=["Shift"])
+    page.locator("[data-qol=msel-bar]").wait_for()
+    assert msel_ids(page) == sorted(["storefront-frontend", PAY]), "Shift+click works like Ctrl+click"
+    page.keyboard.press("Escape"); page.wait_for_selector("[data-qol=msel-bar]", state="detached")
+    click_node(page, "postgres-db"); page.evaluate("document.activeElement && document.activeElement.blur()")
+    page.keyboard.press("Shift+ArrowRight"); page.wait_for_timeout(400)
+    assert len(msel_ids(page)) == 2 and "postgres-db" in msel_ids(page), "Shift+→ adds the next node"
+    page.keyboard.press("Control+ArrowRight"); page.wait_for_timeout(400)
+    assert len(msel_ids(page)) == 3, "Ctrl+→ adds one more"
+    page.keyboard.press("Shift+L"); page.wait_for_timeout(400)
+    assert len(msel_ids(page)) == 4, "Shift+L too"
+    page.keyboard.press("Escape"); page.wait_for_selector("[data-qol=msel-bar]", state="detached")
 
 
 def test_multi_count_up_down(page):

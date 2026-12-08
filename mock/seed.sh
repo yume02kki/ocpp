@@ -58,7 +58,7 @@ for co in authentication baremetal cloud-controller-manager cloud-credential clu
 done
 k create namespace openshift-console-user-settings --dry-run=client -o yaml | k apply -f - >/dev/null
 k create namespace openshift-console --dry-run=client -o yaml | k apply -f - >/dev/null
-k taint node sno node.kubernetes.io/not-ready- node.kubernetes.io/unreachable- >/dev/null 2>&1 || true
+for t in not-ready unreachable; do k taint node sno node.kubernetes.io/$t- >/dev/null 2>&1 || true; done  # one by one: a missing taint fails the whole call
 k apply -f "$M/workloads.yaml" >/dev/null
 # admitted routes (no router in the mock)
 for r in $(k get routes.route.openshift.io -n demo-shop -o jsonpath="{.items[*].metadata.name}"); do

@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   if (window.__ocpQol) return;
-  window.__ocpQol = { version: '1.7.5' };
+  window.__ocpQol = { version: '1.7.6' };
 
   // ───────────────────────────── settings & utils ─────────────────────────────
   let S = {};
@@ -330,7 +330,7 @@
     for (const h of hist) if (h.undone) h.dropped = true; // the redo branch is gone
     if (hist.length >= HIST_MAX) hist.splice(0, hist.length - HIST_MAX + 1);
     hist.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: Date.now(), ns: ops[0] && ops[0].ns, label, ops });
-    histSave();
+    histSave(); renderHistory(); // the pill reflects the change at once, not on the next pass
   }
   // run several changes as one history entry (multi-select, hotbar on several pods, …)
   async function histBatch(label, fn) {
@@ -376,10 +376,10 @@
     if (histBusy) return;
     const h = dir === 'undo' ? [...hist].reverse().find((x) => !x.undone && canUndo(x)) : hist.find((x) => x.undone && !x.dropped);
     if (!h) return toast(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo', 'info', 2000);
-    histBusy = true;
+    histBusy = true; renderHistory();
     try {
       if (!(await applyOps(h, dir))) return;
-      h.undone = dir === 'undo'; histSave();
+      h.undone = dir === 'undo'; histSave(); histBusy = false; renderHistory(); // buttons are right before the toast shows
       const skipped = h.ops.some((o) => o.type === 'restart') ? ' (restarts stay done)' : '';
       toast(`${dir === 'undo' ? 'Undid' : 'Redid'}: ${histLabel(h)}${skipped}`, 'success', 3000);
     } catch (e) { toast(`${dir === 'undo' ? 'Undo' : 'Redo'} failed: ${e.message}`, 'error'); }
@@ -511,9 +511,17 @@
     '.co-namespace-dropdown__menu-toggle', '.pf-topology-side-bar .co-resource-item__resource-name',
     '.pf-v5-c-label__text', '.pf-v5-c-chip__text', '.co-select-to-copy',
   ].join(',');
+  // elements already measured and found not clipped (by text): skipped until their text
+  // changes, the window is resized or the page changes, so idle passes cost no layout
+  let unclipSeen = new WeakMap(), unclipPath = '';
+  window.addEventListener('resize', () => { unclipSeen = new WeakMap(); });
   function unclip(root = document) {
+    if (location.pathname !== unclipPath) { unclipPath = location.pathname; unclipSeen = new WeakMap(); }
     for (const n of root.querySelectorAll(CLIP_CANDIDATES)) {
       if (n.classList.contains('qol-unclip')) continue;
+      const txt = n.textContent;
+      if (unclipSeen.get(n) === txt) continue;
+      unclipSeen.set(n, txt);
       const cs = getComputedStyle(n);
       const overflowing = n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1;
       const clamps = cs.textOverflow === 'ellipsis' || cs.overflow === 'hidden' || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none');
@@ -953,6 +961,7 @@
     const filter = el('input', { class: 'qol-term__filter', type: 'search', placeholder: 'Filter text or /regex/', 'aria-label': 'Filter lines', 'data-qol': 'term-filter' });
     const followBox = el('input', { type: 'checkbox', checked: true, 'data-qol': 'term-follow' });
     const wrapBox = el('input', { type: 'checkbox', 'data-qol': 'term-wrap' });
+    let pend = null, raf = 0; // lines waiting for the next frame
     const root = el('section', { class: `qol-term${full ? ' qol-term--full' : ''}`, 'aria-label': 'Pod logs', 'data-qol': 'term' },
       full
         ? el('header', { class: 'qol-term__bar qol-term__bar--full' }, tabs,
@@ -1034,7 +1043,7 @@
         if (i < 0) i = Math.max(0, pods.findIndex((p) => p.status && p.status.phase === 'Running'));
         st.idx = Math.max(0, i);
         render();
-        if (!pods.length) { out.textContent = ''; line('— no pods running', true); return; }
+        if (!pods.length) { clearOut(); line('— no pods running', true); return; }
         termPick.set(key, cur().metadata.name);
       }
       connect();
@@ -1050,10 +1059,22 @@
       const n = el('div', { class: `qol-term__line${lvl ? ' is-' + lvl : ''}` },
         m ? el('span', { class: 'qol-term__ts' }, m[1].slice(11, 19) + ' ') : null, msg);
       if (!sys) applyFilter(n);
-      out.append(n);
-      if (++st.count > 1500) { out.firstChild.remove(); st.count--; }
+      // lines are written once per frame: one append and one scroll (a layout) instead of one per line
+      const f = pend || (pend = document.createDocumentFragment());
+      f.append(n);
+      if (f.childNodes.length > 1500) f.firstChild.remove(); // tab in the background: keep the newest only
+      if (!raf) raf = requestAnimationFrame(flushLines);
+    }
+    function flushLines() {
+      raf = 0;
+      const f = pend; pend = null;
+      if (!f || !root.isConnected) return;
+      st.count += f.childNodes.length;
+      out.append(f);
+      while (st.count > 1500 && out.firstChild) { out.firstChild.remove(); st.count--; }
       if (st.follow) scrollEnd();
     }
+    function clearOut() { out.textContent = ''; st.count = 0; pend = null; if (raf) { cancelAnimationFrame(raf); raf = 0; } }
     function connect(resume) {
       if (st.stream) st.stream.stop();
       if (st.frozen) { // moving to another pod: drop the dead one's tab
@@ -1062,7 +1083,7 @@
       }
       const p = cur(); if (!p) return;
       st.restarts = restartsOf(p, st.container);
-      if (!resume) { out.textContent = ''; st.count = 0; lastTs = null; st.follow = true; jump.hidden = true; followBox.checked = true; }
+      if (!resume) { clearOut(); lastTs = null; st.follow = true; jump.hidden = true; followBox.checked = true; }
       out.dataset.pod = p.metadata.name;
       setLive('connecting');
       st.stream = streamPodLog({ ns: w.ns, pod: p.metadata.name, container: st.container }, {
@@ -1114,7 +1135,7 @@
       if (i < 0) i = Math.max(0, pods.findIndex((p) => p.status && p.status.phase === 'Running'));
       st.idx = Math.min(i, Math.max(0, pods.length - 1));
       render();
-      if (!pods.length) { if (st.stream) st.stream.stop(); out.textContent = ''; line('— no pods running', true); return; }
+      if (!pods.length) { if (st.stream) st.stream.stop(); clearOut(); line('— no pods running', true); return; }
       if (first || cur().metadata.name !== was) connect();
     }
     function dispose() { if (st.dead) return; st.dead = true; clearInterval(st.timer); if (st.stream) st.stream.stop(); }
@@ -1160,6 +1181,9 @@
       const bg = label.querySelector(':scope > rect.pf-topology__node__label__background');
       if (!text || !bg || !full) continue;
       const cur = text.textContent;
+      // untouched since our last pass (the console redraws reset width / transform / text)
+      const sig = `${full}|${cur}|${bg.getAttribute('width')}|${bg.getAttribute('height')}|${label.getAttribute('transform')}`;
+      if (label.__qolSig === sig) continue;
       let st = label.__qol;
       if (!st) {
         if (cur === full) continue; // short name, never truncated
@@ -1200,6 +1224,7 @@
       let title = label.querySelector(':scope > title');
       if (!title) { title = document.createElementNS('http://www.w3.org/2000/svg', 'title'); label.prepend(title); }
       if (title.textContent !== full) title.textContent = full;
+      label.__qolSig = `${full}|${text.textContent}|${bg.getAttribute('width')}|${bg.getAttribute('height')}|${label.getAttribute('transform')}`;
     }
   }
 
@@ -1463,7 +1488,8 @@
         el('a', { class: 'qol-cmed__open', href: BASE + `k8s/ns/${ns}/configmaps/${name}`, title: 'Open the console page', onclick: (e) => { e.preventDefault(); go(`/k8s/ns/${ns}/configmaps/${name}`); } }, 'Details ↗')),
       el('div', { class: 'qol-cmed__tabrow' }, tabs, dirtyMark),
       banner,
-      el('div', { class: 'qol-cmed__editor' }, gutter, el('div', { class: 'qol-cmed__code' }, hl, ta), findBar),
+      findBar,
+      el('div', { class: 'qol-cmed__editor' }, gutter, el('div', { class: 'qol-cmed__code' }, hl, ta)),
       el('div', { class: 'qol-cmed__actions' }, save, revert, el('span', { class: 'qol-muted' }, 'Ctrl+S saves · Ctrl+F finds')),
       el('div', { class: 'qol-topo__head' }, el('h2', { class: 'qol-topo__title' }, 'Changes'), changesHead),
       changes);
@@ -2212,12 +2238,9 @@
     if (nb.bottom > vr.bottom - PAD) dy = vr.bottom - PAD - nb.bottom;
     if (nb.top + dy < vr.top + PAD) dy = vr.top + PAD - nb.top;
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
-    const graph = m.getGraph(), from = graph.getPosition(), P = from.constructor, fx = from.x, fy = from.y;
-    cancelAnimationFrame(centerAnim);
-    if (reduceMotion()) return graph.setPosition(new P(fx + dx, fy + dy));
-    const t0 = performance.now(), ease = (x) => 1 - Math.pow(1 - x, 3);
-    const step = (now) => { const k = ease(Math.min(1, (now - t0) / 200)); graph.setPosition(new P(fx + dx * k, fy + dy * k)); if (k < 1) centerAnim = requestAnimationFrame(step); };
-    centerAnim = requestAnimationFrame(step);
+    finishCenter(); // a glide still running: settle first, then measure from there
+    const graph = m.getGraph(), from = graph.getPosition();
+    glideTo(graph, from.x + dx, from.y + dy);
   }
   // a different selection (or leaving topology) closes the count editor / confirm bar
   setInterval(() => {
@@ -2310,18 +2333,35 @@
   function centerOnNode(g) {
     const m = topoModel(g); if (!m) return;
     const graph = m.getGraph(); const dims = graph.getDimensions();
-    const P = graph.getPosition().constructor;
     let s = graph.getScale();
     if (s < 0.75) { s = 1; graph.setScale(1); }
     const b = m.getBounds();
     const tx = dims.width / 2 - (b.x + b.width / 2) * s, ty = dims.height / 2 - (b.y + b.height / 2) * s;
-    const from = graph.getPosition(); const fx = from.x, fy = from.y;
-    cancelAnimationFrame(centerAnim);
-    if (reduceMotion() || Math.hypot(tx - fx, ty - fy) < 2) return graph.setPosition(new P(tx, ty));
+    glideTo(graph, tx, ty);
+  }
+  // Setting the graph position re-renders every node, so a 200 ms glide only moves the
+  // surface's transform; the model gets the position once, at the end (or when interrupted).
+  function glideTo(graph, tx, ty) {
+    finishCenter();
+    const from = graph.getPosition(), P = from.constructor, fx = from.x, fy = from.y, s = graph.getScale();
+    const surface = document.querySelector('g[data-kind="graph"] g[data-surface="true"]');
+    if (!surface || reduceMotion() || Math.hypot(tx - fx, ty - fy) < 2) return graph.setPosition(new P(tx, ty));
     const t0 = performance.now(), dur = 200, ease = (x) => 1 - Math.pow(1 - x, 3);
-    const step = (now) => { const k = ease(Math.min(1, (now - t0) / dur)); graph.setPosition(new P(fx + (tx - fx) * k, fy + (ty - fy) * k)); if (k < 1) centerAnim = requestAnimationFrame(step); };
+    let x = fx, y = fy;
+    const commit = () => { centerAnim = 0; centerDone = null; graph.setPosition(new P(x, y)); };
+    const step = (now) => {
+      const k = ease(Math.min(1, (now - t0) / dur));
+      x = fx + (tx - fx) * k; y = fy + (ty - fy) * k;
+      surface.setAttribute('transform', `translate(${x}, ${y}) scale(${s})`);
+      if (k < 1) centerAnim = requestAnimationFrame(step); else commit();
+    };
+    centerDone = commit;
     centerAnim = requestAnimationFrame(step);
   }
+  let centerDone = null;
+  function finishCenter() { if (centerAnim) cancelAnimationFrame(centerAnim); centerAnim = 0; if (centerDone) centerDone(); }
+  // the user grabbing or zooming the graph mid-glide: settle where it is first
+  for (const t of ['pointerdown', 'wheel']) document.addEventListener(t, () => { if (centerDone) finishCenter(); }, { capture: true, passive: true });
   function paintTopoMatches() {
     const cur = topoSearch.entries[topoSearch.idx];
     const on = topoSearch.active && !!topoSearch.q;
@@ -2500,8 +2540,17 @@
   }
   const GAP = 14;
   const hit = (a, b) => a.left < b.right + GAP && b.left < a.right + GAP && a.top < b.bottom + GAP && b.top < a.bottom + GAP;
+  let sepSig = '';
   function separateTopologyNodes() {
     if (topoDragging || !/\/topology\//.test(location.pathname)) return;
+    // nothing moved and no label changed size since the last pass: no need to measure (layout)
+    let sig = '';
+    for (const g of document.querySelectorAll('g[data-kind="node"]')) {
+      const lb = g.querySelector('g.pf-topology__node__label > rect.pf-topology__node__label__background');
+      sig += `${g.getAttribute('data-id')}${g.getAttribute('transform')}${lb ? lb.getAttribute('width') + 'x' + lb.getAttribute('height') : '-'};`;
+    }
+    if (sig === sepSig) return;
+    sepSig = sig;
     const nodes = [];
     for (const g of document.querySelectorAll('g[data-kind="node"]')) {
       const label = g.querySelector('g.pf-topology__node__label > rect.pf-topology__node__label__background');

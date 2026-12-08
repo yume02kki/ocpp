@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpenShift Console QOL",
-  "version": "1.7.5",
+  "version": "1.7.6",
   "description": "Quality-of-life tools for the OpenShift 4.16 web console: full names, topology quick actions, pod log terminals, in-panel ConfigMap editor with diffs, API-backed find.",
   "minimum_chrome_version": "110",
   "icons": {

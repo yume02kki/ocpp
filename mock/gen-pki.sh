@@ -2,11 +2,18 @@
 # PKI + static tokens for the mock control plane (idempotent).
 set -euo pipefail
 P=$(cd "$(dirname "$0")" && pwd)/pki; mkdir -p "$P"; cd "$P"
-[[ -f ca.crt ]] && { echo "pki exists"; exit 0; }
+kubelet_cert() { # serving cert for the fake kubelet (the apiserver reaches it as "sno" for logs / exec)
+  [[ -f kubelet.crt ]] && return
+  openssl req -newkey rsa:2048 -nodes -keyout kubelet.key -out kubelet.csr -subj "/CN=fake-kubelet" 2>/dev/null
+  printf "subjectAltName=DNS:fake-kubelet,DNS:sno,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" > kubelet.ext
+  openssl x509 -req -in kubelet.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile kubelet.ext -out kubelet.crt 2>/dev/null
+}
+[[ -f ca.crt ]] && { kubelet_cert; echo "pki exists"; exit 0; }
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout ca.key -out ca.crt -subj "/CN=kube-apiserver-mock-ca" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout apiserver.key -out apiserver.csr -subj "/CN=kube-apiserver" 2>/dev/null
 printf "subjectAltName=DNS:kube-apiserver,DNS:localhost,DNS:kubernetes,DNS:kubernetes.default,DNS:kubernetes.default.svc,DNS:api.ocp.lab.local,IP:127.0.0.1,IP:172.30.0.1\nextendedKeyUsage=serverAuth\n" > san.ext
 openssl x509 -req -in apiserver.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile san.ext -out apiserver.crt 2>/dev/null
+kubelet_cert
 openssl genrsa -out sa.key 2048 2>/dev/null && openssl rsa -in sa.key -pubout -out sa.pub 2>/dev/null
 tok() { head -c 24 /dev/urandom | base64 | tr -d "/+="; }
 A=$(tok); K=$(tok); S=$(tok)

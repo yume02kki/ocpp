@@ -54,6 +54,10 @@ feature, verifying effects through the API, plus 4.5:1 text-contrast checks (160
 It runs against the mock console in `mock/`: a real OpenShift 4.16 console image backed by a plain kube-apiserver,
 etcd and a fake kubelet, seeded with the `demo-shop` workloads from `mock/workloads.yaml`
 (`mock/up.sh` starts it on port 9000; keys and tokens are generated on first start into `mock/pki/`, which is git-ignored).
+It needs Docker Compose, Kubernetes control-plane binaries in `bin/` (`kube-apiserver`, `kube-controller-manager`,
+`kube-scheduler`, `kubectl`; upstream **v1.31+** works, older ones reject CEL rules in the OpenShift CRDs) and the
+OpenShift 4.16 CRDs in `src/api` (`git clone -b release-4.16 https://github.com/openshift/api src/api`; a sparse
+checkout of `config`, `console`, `quota`, `route` and `operator/v1` is enough).
 
 ```sh
 mock/up.sh
@@ -70,7 +74,7 @@ stepping to 0 asks first, the count field rejects bad input, undo / redo (scale,
 ConfigMap save, drift prompt, dropped redo branch, Ctrl+Z off-topology, survives reload), every test leaves the
 cluster as it found it, the logs window doesn't leak sockets, unsaved
 ConfigMap edits aren't dropped silently, search latency, idle DOM churn, long frames, group colors, and the popup
-(73 tests per theme):
+(77 tests per theme):
 
 ```sh
 docker run --rm --network host --shm-size 1g -v $PWD:/ext:ro -v $PWD/test/out:/out \

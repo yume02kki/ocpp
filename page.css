@@ -425,10 +425,11 @@ html.pf-v5-theme-dark .qol-count.is-zero { fill: #b8bbbe; }
 .qol-cmed__hl-in mark.is-cur { background: rgba(240, 140, 0, .7); box-shadow: 0 0 0 1px #c46100; }
 html.pf-v5-theme-dark .qol-cmed__hl-in mark { background: rgba(240, 171, 0, .22); }
 html.pf-v5-theme-dark .qol-cmed__hl-in mark.is-cur { background: rgba(255, 150, 0, .5); box-shadow: 0 0 0 1px #f0ab00; }
-.qol-cmed__find { position: absolute; top: 6px; right: 18px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 3px 4px;
-  background: var(--qol-surface, var(--qol-bg)); border: 1px solid var(--qol-border); border-radius: 4px; box-shadow: var(--qol-shadow); }
+/* its own row right above the text (the side panel is narrow: floating, it would cover the matches) */
+.qol-cmed__find { display: flex; align-items: center; gap: 2px; padding: 3px 4px; margin-bottom: -4px; align-self: stretch;
+  background: var(--qol-bg-2); border: 1px solid var(--qol-border); border-radius: 4px; }
 .qol-cmed__find[hidden] { display: none; }
-.qol-cmed__find-in { width: 170px; box-sizing: border-box; border: 1px solid var(--qol-border); border-radius: 3px; background: var(--qol-bg); color: var(--qol-fg); font: 13px var(--qol-mono); padding: 3px 6px; outline: none; }
+.qol-cmed__find-in { flex: 1 1 auto; min-width: 80px; width: 170px; box-sizing: border-box; border: 1px solid var(--qol-border); border-radius: 3px; background: var(--qol-bg); color: var(--qol-fg); font: 13px var(--qol-mono); padding: 3px 6px; outline: none; }
 .qol-cmed__find-in:focus { border-color: var(--qol-accent); }
 .qol-cmed__find-in.is-miss { border-color: var(--qol-danger); }
 .qol-cmed__find-n { font-size: 12px; color: var(--qol-fg-2); min-width: 62px; text-align: center; white-space: nowrap; }
